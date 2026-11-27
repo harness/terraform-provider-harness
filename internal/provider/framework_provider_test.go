@@ -33,6 +33,9 @@ func TestMuxServer_ProviderSchemaAndEphemeral(t *testing.T) {
 	if _, ok := schemaResp.EphemeralResourceSchemas["harness_platform_gitops_agent_token"]; !ok {
 		t.Error("ephemeral resource harness_platform_gitops_agent_token not exposed")
 	}
+	if _, ok := schemaResp.DataSourceSchemas["harness_platform_workspace_state"]; !ok {
+		t.Error("data source harness_platform_workspace_state not exposed")
+	}
 	if _, ok := schemaResp.ResourceSchemas["harness_platform_gitops_agent"]; !ok {
 		t.Error("SDKv2 resource harness_platform_gitops_agent missing after mux")
 	}
@@ -64,8 +67,8 @@ func TestMuxServer_DoesNotAlterSDKv2Schemas(t *testing.T) {
 	if len(muxResp.ResourceSchemas) != len(sdkResp.ResourceSchemas) {
 		t.Errorf("resource count changed: sdk=%d mux=%d", len(sdkResp.ResourceSchemas), len(muxResp.ResourceSchemas))
 	}
-	if len(muxResp.DataSourceSchemas) != len(sdkResp.DataSourceSchemas) {
-		t.Errorf("data source count changed: sdk=%d mux=%d", len(sdkResp.DataSourceSchemas), len(muxResp.DataSourceSchemas))
+	if len(muxResp.DataSourceSchemas) != len(sdkResp.DataSourceSchemas)+1 {
+		t.Errorf("data source count mismatch: sdk=%d mux=%d", len(sdkResp.DataSourceSchemas), len(muxResp.DataSourceSchemas))
 	}
 	for name, want := range sdkResp.ResourceSchemas {
 		got, ok := muxResp.ResourceSchemas[name]

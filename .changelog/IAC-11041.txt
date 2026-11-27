@@ -1,0 +1,3 @@
+```release-note:new-data-source
+data-source/harness_platform_workspace_state: Added a local-only prototype for reading native outputs from an IaCM shared state bundle.
+```
