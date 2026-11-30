@@ -10,13 +10,11 @@ import (
 
 	"github.com/harness/harness-go-sdk/harness/nextgen"
 	"github.com/harness/terraform-provider-harness/internal"
-	resourcebuilder "github.com/harness/terraform-provider-harness/internal/utils"
+	resourcebuilder "github.com/harness/terraform-provider-harness/internal/utils/resourcebuilder/v1"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 )
 
-type workspaceDriftImplData struct {
-	DebugLevel string
-}
+type workspaceDriftImplData struct{}
 
 type workspaceDriftState struct {
 	Enabled      bool
@@ -33,14 +31,13 @@ const (
 func ResourceIacmWorkspaceDriftConfig() *schema.Resource {
 
 	resource, err := resourcebuilder.NewResourceProvider(resourcebuilder.ResourceProviderDefinition{
-		Description:      ResourceIacmWorkspaceDriftConfigDescription,
-		Schema:           workspaceDriftSchema(),
-		ProviderImplData: workspaceDriftImplData{DebugLevel: "info"},
-		Import:           newWorkspaceDriftImportOp(),
-		Create:           newWorkspaceDriftCreateOp(),
-		Read:             newWorkspaceDriftReadOp(),
-		Update:           newWorkspaceDriftUpdateOp(),
-		Delete:           newWorkspaceDriftDeleteOp(),
+		Description: ResourceIacmWorkspaceDriftConfigDescription,
+		Schema:      workspaceDriftSchema(),
+		Import:      newWorkspaceDriftImportOp(),
+		Create:      newWorkspaceDriftCreateOp(),
+		Read:        newWorkspaceDriftReadOp(),
+		Update:      newWorkspaceDriftUpdateOp(),
+		Delete:      newWorkspaceDriftDeleteOp(),
 	})
 	if err != nil {
 		panic(fmt.Sprintf("invalid IaCM workspace drift resource: %v", err))
@@ -59,6 +56,7 @@ func newWorkspaceDriftCreateOp() resourcebuilder.CreateOpApiDefinition {
 			},
 			PollDefinition:     workspaceDriftPollDef(compareWorkspaceDriftCreateStateImpl),
 			ApplyStateMappings: applyWorkspaceDriftCreateMappingsImpl,
+			ProviderImplData:   &workspaceDriftImplData{},
 		},
 		GetResourceID: getWorkspaceDriftResourceIDImpl,
 	}
@@ -69,6 +67,7 @@ func newWorkspaceDriftReadOp() resourcebuilder.ReadOpApiDefinition {
 		ReadApiCallerFn:    readWorkspaceDriftImpl,
 		HandleNotFoundFn:   workspaceDriftHandleNotFoundImpl,
 		ApplyStateMappings: applyWorkspaceDriftReadMappingsImpl,
+		ProviderImplData:   &workspaceDriftImplData{},
 	}
 }
 
@@ -83,6 +82,7 @@ func newWorkspaceDriftUpdateOp() resourcebuilder.UpdateOpApiDefinition {
 			},
 			PollDefinition:     workspaceDriftPollDef(compareWorkspaceDriftUpdateStateImpl),
 			ApplyStateMappings: applyWorkspaceDriftUpdateMappingsImpl,
+			ProviderImplData:   &workspaceDriftImplData{},
 		},
 	}
 }
@@ -96,8 +96,8 @@ func newWorkspaceDriftDeleteOp() resourcebuilder.DeleteOpApiDefinition {
 				Source:              resourcebuilder.SourceTerraformConfig,
 				ToStateFromSourceFn: getWorkspaceDriftDeleteDesiredStateImpl,
 			},
-			PollDefinition:     workspaceDriftPollDef(compareWorkspaceDriftDeleteStateImpl),
-			ApplyStateMappings: applyWorkspaceDriftDeleteMappingsImpl,
+			PollDefinition:   workspaceDriftPollDef(compareWorkspaceDriftDeleteStateImpl),
+			ProviderImplData: &workspaceDriftImplData{},
 		},
 	}
 }
@@ -115,7 +115,7 @@ func workspaceDriftPollDef(comparator resourcebuilder.ResourceStateComparatorFn)
 		MaxAttempts:          36,
 		EachPollTimeout:      1500 * time.Millisecond,
 		MaxTimeout:           3 * time.Minute,
-		PollFn:               readWorkspaceDriftImpl,
+		PollFn:               pollWorkspaceDriftImpl,
 		ResourceComparatorFn: comparator,
 	}
 }
@@ -201,18 +201,15 @@ func applyWorkspaceDriftUpdateMappingsImpl(observed resourcebuilder.ResourceStat
 	return applyWorkspaceDriftCreateMappingsImpl(observed, d)
 }
 
-func applyWorkspaceDriftDeleteMappingsImpl(observed resourcebuilder.ResourceState, d *schema.ResourceData) error {
-	s, ok := observed.(workspaceDriftState)
-	if !ok {
-		return fmt.Errorf("applyWorkspaceDriftDeleteMappingsImpl: unexpected state type %T", observed)
-	}
-	return d.Set("enabled", s.Enabled)
-}
-
 func workspaceDriftImporterImpl(_ context.Context, d *schema.ResourceData, _ interface{}) ([]*schema.ResourceData, error) {
-	parts := strings.SplitN(d.Id(), "/", 4)
-	if len(parts) != 4 || parts[0] == "" || parts[1] == "" || parts[2] == "" || parts[3] == "" {
+	parts := strings.Split(d.Id(), "/")
+	if len(parts) != 4 {
 		return nil, fmt.Errorf("invalid import ID %q: expected org_id/project_id/workspace_id/provisioner_type", d.Id())
+	}
+	for _, part := range parts {
+		if strings.TrimSpace(part) == "" {
+			return nil, fmt.Errorf("invalid import ID %q: empty identity component", d.Id())
+		}
 	}
 	if err := d.Set("org_id", parts[0]); err != nil {
 		return nil, err
@@ -254,7 +251,10 @@ func unmarshalIacmErrMsg(err error) error {
 }
 
 func createWorkspaceDriftImpl(ctx context.Context, d *schema.ResourceData, meta interface{}, implData resourcebuilder.ResourceProviderImplData) error {
-	impl := implData.(workspaceDriftImplData)
+	if _, err := getWorkspaceDriftResourceIDImpl(d); err != nil {
+		return fmt.Errorf("validate workspace drift identity: %w", err)
+	}
+	_ = implData.(*workspaceDriftImplData)
 	client, ctx := meta.(*internal.Session).GetPlatformClientWithContext(ctx)
 	response, err := client.IacmWorkspaceDriftConfigApi.UpsertIacmWorkspaceDriftConfig(
 		ctx, client.AccountId,
@@ -271,13 +271,16 @@ func createWorkspaceDriftImpl(ctx context.Context, d *schema.ResourceData, meta 
 	}
 	if err != nil {
 		err = unmarshalIacmErrMsg(err)
-		log.Printf("[%s] createWorkspaceDriftImpl: error: %v", impl.DebugLevel, err)
+		log.Printf("[ERROR] createWorkspaceDriftImpl: %v", err)
 	}
 	return err
 }
 
 func deleteWorkspaceDriftImpl(ctx context.Context, d *schema.ResourceData, meta interface{}, implData resourcebuilder.ResourceProviderImplData) error {
-	impl := implData.(workspaceDriftImplData)
+	if _, err := getWorkspaceDriftResourceIDImpl(d); err != nil {
+		return fmt.Errorf("validate workspace drift identity: %w", err)
+	}
+	_ = implData.(*workspaceDriftImplData)
 	client, ctx := meta.(*internal.Session).GetPlatformClientWithContext(ctx)
 	response, err := client.IacmWorkspaceDriftConfigApi.DisableIacmWorkspaceDriftConfig(
 		ctx, client.AccountId,
@@ -289,13 +292,21 @@ func deleteWorkspaceDriftImpl(ctx context.Context, d *schema.ResourceData, meta 
 	}
 	if err != nil {
 		err = unmarshalIacmErrMsg(err)
-		log.Printf("[%s] deleteWorkspaceDriftImpl: error: %v", impl.DebugLevel, err)
+		log.Printf("[ERROR] deleteWorkspaceDriftImpl: %v", err)
 	}
 	return err
 }
 
+func pollWorkspaceDriftImpl(ctx context.Context, d *schema.ResourceData, meta interface{}, implData resourcebuilder.ResourceProviderImplData) (resourcebuilder.ResourceState, resourcebuilder.PollErrorKind, error) {
+	state, err := readWorkspaceDriftImpl(ctx, d, meta, implData)
+	if err != nil {
+		return nil, resourcebuilder.PollErrorRetryable, err
+	}
+	return state, resourcebuilder.PollErrorUnspecified, nil
+}
+
 func readWorkspaceDriftImpl(ctx context.Context, d *schema.ResourceData, meta interface{}, implData resourcebuilder.ResourceProviderImplData) (resourcebuilder.ResourceState, error) {
-	impl := implData.(workspaceDriftImplData)
+	_ = implData.(*workspaceDriftImplData)
 	client, ctx := meta.(*internal.Session).GetPlatformClientWithContext(ctx)
 	result, response, err := client.IacmWorkspaceDriftConfigApi.GetIacmWorkspaceDriftConfig(
 		ctx, client.AccountId,
@@ -307,7 +318,7 @@ func readWorkspaceDriftImpl(ctx context.Context, d *schema.ResourceData, meta in
 	}
 	if err != nil {
 		err = unmarshalIacmErrMsg(err)
-		log.Printf("[%s] readWorkspaceDriftImpl: error: %v", impl.DebugLevel, err)
+		log.Printf("[ERROR] readWorkspaceDriftImpl: %v", err)
 		return nil, err
 	}
 	return workspaceDriftState{
@@ -319,6 +330,9 @@ func readWorkspaceDriftImpl(ctx context.Context, d *schema.ResourceData, meta in
 	}, nil
 }
 
+// The managed resource represents enabled workspace drift automation,
+// not the workspace itself or the underlying configuration record.
+// A successful observation of Enabled=false represents resource absence.
 func workspaceDriftHandleNotFoundImpl(observed resourcebuilder.ResourceState) bool {
 	s, ok := observed.(workspaceDriftState)
 	return ok && !s.Enabled
@@ -356,8 +370,17 @@ func compareWorkspaceDriftDeleteStateImpl(expected, actual resourcebuilder.Resou
 }
 
 func getWorkspaceDriftResourceIDImpl(d *schema.ResourceData) (string, error) {
-	return strings.Join([]string{
-		d.Get("org_id").(string), d.Get("project_id").(string),
-		d.Get("workspace_id").(string), d.Get("provisioner_type").(string),
-	}, "/"), nil
+	fields := []string{"org_id", "project_id", "workspace_id", "provisioner_type"}
+	parts := make([]string, 0, len(fields))
+	for _, field := range fields {
+		value, ok := d.Get(field).(string)
+		if !ok || strings.TrimSpace(value) == "" {
+			return "", fmt.Errorf("%s must be a nonempty string", field)
+		}
+		if strings.Contains(value, "/") {
+			return "", fmt.Errorf("%s must not contain '/'", field)
+		}
+		parts = append(parts, value)
+	}
+	return strings.Join(parts, "/"), nil
 }

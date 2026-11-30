@@ -1,4 +1,9 @@
-package utils
+package v1
+
+/*
+	The Resource Provider builder framework uses the Terraform Plugin SDK v2 ResourceData ID to
+	implement a resource provider.
+*/
 
 import (
 	"context"
@@ -48,24 +53,47 @@ type DesiredResourceState struct {
 // The resource implementation owns its shape and interprets it as needed.
 type ResourceProviderImplData any
 
-// ApplyStateMappingsFn is called by the framework after an operation produces observed state.
-// The resource implementation writes observed state into Terraform schema state via d.Set.
+// PollErrorKind classifies the error returned by a PollApiCallerFn.
+type PollErrorKind int
+
+const (
+	// PollErrorUnspecified indicates no error occurred.
+	PollErrorUnspecified PollErrorKind = iota
+
+	// PollErrorRetryable indicates a transient failure.
+	// Polling continues within the configured bounds.
+	PollErrorRetryable
+
+	// PollErrorTerminal indicates a failure that
+	// requires polling to terminate immediately.
+	PollErrorTerminal
+)
+
+// ApplyStateMappingsFn writes observed attributes via d.Set.
+// It must not change the resource ID, including on failure.
 type ApplyStateMappingsFn func(observed ResourceState, d *schema.ResourceData) error
 
 type (
 	// ApiCallerFn performs a mutating operation (create, update, or delete).
-	// implData is the shared provider impl data injected by the framework.
+	// Must not change the resource ID.
 	ApiCallerFn func(context.Context, *schema.ResourceData, interface{}, ResourceProviderImplData) error
 	// ReadApiCallerFn fetches the current observed state from the remote API.
-	// implData is the shared provider impl data injected by the framework.
+	// Must not change the resource ID.
 	ReadApiCallerFn func(context.Context, *schema.ResourceData, interface{}, ResourceProviderImplData) (ResourceState, error)
+	// PollApiCallerFn fetches observed state during convergence polling and classifies any error.
+	// PollErrorRetryable continues polling; PollErrorTerminal aborts immediately.
+	// Must not change the resource ID.
+	PollApiCallerFn func(context.Context, *schema.ResourceData, interface{}, ResourceProviderImplData) (ResourceState, PollErrorKind, error)
 
-// GetResourceStateFn captures the desired state from Terraform config (d.Get only, no remote calls).
+	// GetResourceStateFn captures the desired state from Terraform config (d.Get only, no remote calls).
+	// Must not change the resource ID.
 	GetResourceStateFn func(*schema.ResourceData) (ResourceState, error)
 
 	// ResourceStateComparatorFn compares desired and observed state; returns true when they have converged.
 	ResourceStateComparatorFn func(desired, observed ResourceState) (bool, error)
-	// ResourceIDFn derives the Terraform resource ID from schema state after a successful create.
+	// ResourceIDFn derives a nonempty Terraform resource ID after a successful create API call.
+	// It must not set the resource ID itself. An error means identity could not be established;
+	// the remote resource may already exist.
 	ResourceIDFn func(*schema.ResourceData) (string, error)
 )
 
@@ -81,8 +109,8 @@ type PollDefinition struct {
 	EachPollTimeout time.Duration
 	// MaxTimeout is the overall deadline for convergence; 0 means no overall limit.
 	MaxTimeout time.Duration
-	// PollFn is the remote API caller invoked on each poll attempt to fetch current observed state.
-	PollFn ReadApiCallerFn
+	// PollFn retrieves observed state and classifies any error as retryable or terminal.
+	PollFn PollApiCallerFn
 	// ResourceComparatorFn compares desired state against the latest observed state;
 	// returns true when the resource has converged.
 	ResourceComparatorFn ResourceStateComparatorFn
@@ -118,8 +146,9 @@ type CreateOpApiDefinition struct {
 // ReadOpApiDefinition describes the Read operation.
 type ReadOpApiDefinition struct {
 	ReadApiCallerFn ReadApiCallerFn
-	// HandleNotFoundFn is called when the remote read returns a not-found signal.
-	// Return true to clear the resource ID (resource gone); false to leave state.
+	// HandleNotFoundFn evaluates a successful remote observation.
+	// Return true only when the managed resource is confirmed absent.
+	// The framework then clears its ID. Unknown existence is not absence.
 	HandleNotFoundFn func(ResourceState) bool
 	// ApplyStateMappings writes the observed state into Terraform schema state.
 	ApplyStateMappings ApplyStateMappingsFn
@@ -153,16 +182,16 @@ func (op ImportOpDefinition) toResourceImporter() *schema.ResourceImporter {
 	return &schema.ResourceImporter{StateContext: schema.StateContextFunc(op.ImporterFn)}
 }
 
-// ResourceProviderDefinition groups schema, the shared impl data, and all five op definitions.
+// ResourceProviderDefinition groups schema and all five op definitions.
+// Each op carries its own ProviderImplData; there is no shared definition-level data.
 type ResourceProviderDefinition struct {
-	Description      string
-	Schema           map[string]*schema.Schema
-	ProviderImplData ResourceProviderImplData
-	Create           CreateOpApiDefinition
-	Read             ReadOpApiDefinition
-	Update           UpdateOpApiDefinition
-	Delete           DeleteOpApiDefinition
-	Import           ImportOpDefinition
+	Description string
+	Schema      map[string]*schema.Schema
+	Create      CreateOpApiDefinition
+	Read        ReadOpApiDefinition
+	Update      UpdateOpApiDefinition
+	Delete      DeleteOpApiDefinition
+	Import      ImportOpDefinition
 }
 
 // NewResourceProvider builds a *schema.Resource with all four CRUD context functions.
@@ -246,17 +275,20 @@ func handleCreateOp(op CreateOpApiDefinition, ctx context.Context, d *schema.Res
 	}
 	id, err := op.GetResourceID(d)
 	if err != nil {
-		return diag.FromErr(err)
+		return diag.FromErr(fmt.Errorf("create API succeeded; derive resource ID: %w", err))
 	}
-	d.SetId(id)
+	if id == "" {
+		return diag.Errorf("create API succeeded; derive resource ID: empty ID")
+	}
+	markResourceForStateUpsert(d, id)
 	if op.ApiOpModel == AsyncApiOp {
 		observed, err := pollUntilConverged(ctx, d, meta, desired, *op.PollDefinition, op.ProviderImplData)
 		if err != nil {
-			return diag.FromErr(err)
+			return diag.FromErr(fmt.Errorf("create API succeeded; converge resource: %w", err))
 		}
 		if op.ApplyStateMappings != nil {
 			if err := op.ApplyStateMappings(observed, d); err != nil {
-				return diag.FromErr(err)
+				return diag.FromErr(fmt.Errorf("create API succeeded; map resource state: %w", err))
 			}
 		}
 	}
@@ -269,12 +301,12 @@ func handleReadOp(op ReadOpApiDefinition, ctx context.Context, d *schema.Resourc
 		return diag.FromErr(fmt.Errorf("read remote resource: %w", err))
 	}
 	if op.HandleNotFoundFn != nil && op.HandleNotFoundFn(observed) {
-		d.SetId("")
+		markResourceForStateRemoval(d)
 		return nil
 	}
 	if op.ApplyStateMappings != nil {
 		if err := op.ApplyStateMappings(observed, d); err != nil {
-			return diag.FromErr(err)
+			return diag.FromErr(fmt.Errorf("read remote resource succeeded; map resource state: %w", err))
 		}
 	}
 	return nil
@@ -295,11 +327,11 @@ func handleUpdateOp(op UpdateOpApiDefinition, ctx context.Context, d *schema.Res
 	if op.ApiOpModel == AsyncApiOp {
 		observed, err := pollUntilConverged(ctx, d, meta, desired, *op.PollDefinition, op.ProviderImplData)
 		if err != nil {
-			return diag.FromErr(err)
+			return diag.FromErr(fmt.Errorf("update API succeeded; converge resource: %w", err))
 		}
 		if op.ApplyStateMappings != nil {
 			if err := op.ApplyStateMappings(observed, d); err != nil {
-				return diag.FromErr(err)
+				return diag.FromErr(fmt.Errorf("update API succeeded; map resource state: %w", err))
 			}
 		}
 	}
@@ -321,11 +353,11 @@ func handleDeleteOp(op DeleteOpApiDefinition, ctx context.Context, d *schema.Res
 	if op.ApiOpModel == AsyncApiOp {
 		observed, err := pollUntilConverged(ctx, d, meta, desired, *op.PollDefinition, op.ProviderImplData)
 		if err != nil {
-			return diag.FromErr(err)
+			return diag.FromErr(fmt.Errorf("delete API succeeded; converge resource: %w", err))
 		}
 		if op.ApplyStateMappings != nil {
 			if err := op.ApplyStateMappings(observed, d); err != nil {
-				return diag.FromErr(err)
+				return diag.FromErr(fmt.Errorf("delete API succeeded; map resource state: %w", err))
 			}
 		}
 	}
@@ -361,6 +393,9 @@ func validateCreateOp(op CreateOpApiDefinition) error {
 	if op.ApiOpModel != AsyncApiOp && op.ApiOpModel != SyncApiOp {
 		return errors.New("ApiOpModel must be set")
 	}
+	if op.ApiOpModel == SyncApiOp {
+		return errors.New("SyncApiOp is not implemented for create")
+	}
 	if op.ApiOpModel == AsyncApiOp {
 		if op.DesiredState.ToStateFromSourceFn == nil {
 			return errors.New("DesiredState.ToStateFromSourceFn is required for AsyncApiOp")
@@ -376,6 +411,9 @@ func validateUpdateOp(op UpdateOpApiDefinition) error {
 	if op.ApiOpModel != AsyncApiOp && op.ApiOpModel != SyncApiOp {
 		return errors.New("ApiOpModel must be set")
 	}
+	if op.ApiOpModel == SyncApiOp {
+		return errors.New("SyncApiOp is not implemented for update")
+	}
 	if op.ApiOpModel == AsyncApiOp {
 		if op.DesiredState.ToStateFromSourceFn == nil {
 			return errors.New("DesiredState.ToStateFromSourceFn is required for AsyncApiOp")
@@ -390,6 +428,9 @@ func validateUpdateOp(op UpdateOpApiDefinition) error {
 func validateDeleteOp(op DeleteOpApiDefinition) error {
 	if op.ApiOpModel != AsyncApiOp && op.ApiOpModel != SyncApiOp {
 		return errors.New("ApiOpModel must be set")
+	}
+	if op.ApiOpModel == SyncApiOp {
+		return errors.New("SyncApiOp is not implemented for delete")
 	}
 	if op.ApiOpModel == AsyncApiOp {
 		if op.DesiredState.ToStateFromSourceFn == nil {
@@ -409,8 +450,16 @@ func isPollDefinitionMissing(p *PollDefinition) error {
 	if p.PollFn == nil || p.ResourceComparatorFn == nil {
 		return errors.New("PollFn and ResourceComparatorFn are required")
 	}
+	return validatePollDefinition(p)
+}
+
+func validatePollDefinition(p *PollDefinition) error {
+	if p.MaxAttempts < 0 || p.MaxTimeout < 0 || p.EachPollTimeout < 0 ||
+		p.InitialWait < 0 || p.PollInterval < 0 {
+		return errors.New("polling bounds and durations must be non-negative")
+	}
 	if p.MaxAttempts == 0 && p.MaxTimeout == 0 {
-		return errors.New("specify MaxAttempts or MaxTimeout")
+		return errors.New("specify positive MaxAttempts or MaxTimeout")
 	}
 	return nil
 }
@@ -425,19 +474,41 @@ func pollUntilConverged(ctx context.Context, d *schema.ResourceData, meta interf
 		return nil, err
 	}
 	for attempt := 1; p.MaxAttempts == 0 || attempt <= p.MaxAttempts; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		attemptCtx := ctx
 		cancelAttempt := func() {}
 		if p.EachPollTimeout > 0 {
 			attemptCtx, cancelAttempt = context.WithTimeout(ctx, p.EachPollTimeout)
 		}
-		observed, err := p.PollFn(attemptCtx, d, meta, implData)
+		observed, pollErrKind, err := p.PollFn(attemptCtx, d, meta, implData)
+		attemptErr := attemptCtx.Err()
 		cancelAttempt()
 		if err != nil {
+			if pollErrKind == PollErrorTerminal {
+				return nil, fmt.Errorf("poll attempt %d (terminal): %w", attempt, err)
+			}
+			if pollErrKind == PollErrorRetryable {
+				if p.MaxAttempts > 0 && attempt == p.MaxAttempts {
+					break
+				}
+				if err := sleepOrCancel(ctx, p.PollInterval); err != nil {
+					return nil, err
+				}
+				continue
+			}
 			return nil, fmt.Errorf("poll attempt %d: %w", attempt, err)
+		}
+		if attemptErr != nil {
+			return nil, fmt.Errorf("poll attempt %d: %w", attempt, attemptErr)
 		}
 		done, err := p.ResourceComparatorFn(desired, observed)
 		if err != nil {
 			return nil, fmt.Errorf("compare attempt %d: %w", attempt, err)
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
 		}
 		if done {
 			return observed, nil
@@ -450,6 +521,14 @@ func pollUntilConverged(ctx context.Context, d *schema.ResourceData, meta interf
 		}
 	}
 	return nil, fmt.Errorf("did not converge within %d attempts", p.MaxAttempts)
+}
+
+func markResourceForStateUpsert(d *schema.ResourceData, id string) {
+	d.SetId(id)
+}
+
+func markResourceForStateRemoval(d *schema.ResourceData) {
+	d.SetId("")
 }
 
 func sleepOrCancel(ctx context.Context, d time.Duration) error {
