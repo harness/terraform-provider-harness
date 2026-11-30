@@ -104,8 +104,7 @@ type ResourceOpDefinition struct {
 	// ApplyStateMappings writes the observed post-op state into Terraform schema state.
 	// Called after convergence for AsyncApiOp; optional for SyncApiOp (no observed state produced).
 	ApplyStateMappings ApplyStateMappingsFn
-	// ProviderImplData is injected by the framework from ResourceProviderDefinition.ProviderImplData.
-	// Implementations type-assert this to access shared state such as a mutex.
+	// ProviderImplData is opaque, caller-defined data passed unchanged to the operation callbacks.
 	ProviderImplData ResourceProviderImplData
 }
 
@@ -124,7 +123,7 @@ type ReadOpApiDefinition struct {
 	HandleNotFoundFn func(ResourceState) bool
 	// ApplyStateMappings writes the observed state into Terraform schema state.
 	ApplyStateMappings ApplyStateMappingsFn
-	// ProviderImplData is injected by the framework from ResourceProviderDefinition.ProviderImplData.
+	// ProviderImplData is opaque, caller-defined data passed unchanged to the operation callbacks.
 	ProviderImplData ResourceProviderImplData
 }
 
@@ -181,32 +180,23 @@ func NewResourceProvider(def ResourceProviderDefinition) (*schema.Resource, erro
 }
 
 func setResourceProviderHandlers(r *schema.Resource, def ResourceProviderDefinition) {
-	create := def.Create
-	create.ProviderImplData = def.ProviderImplData
-	read := def.Read
-	read.ProviderImplData = def.ProviderImplData
-	update := def.Update
-	update.ProviderImplData = def.ProviderImplData
-	delete := def.Delete
-	delete.ProviderImplData = def.ProviderImplData
-
-	if create.ApiCallerFn != nil {
-		r.CreateContext = setCreateOpHandler(create)
+	if def.Create.ApiCallerFn != nil {
+		r.CreateContext = setCreateOpHandler(def.Create)
 	} else {
 		r.CreateContext = notImplementedHandler("create")
 	}
-	if read.ReadApiCallerFn != nil {
-		r.ReadContext = setReadOpHandler(read)
+	if def.Read.ReadApiCallerFn != nil {
+		r.ReadContext = setReadOpHandler(def.Read)
 	} else {
 		r.ReadContext = notImplementedHandler("read")
 	}
-	if update.ApiCallerFn != nil {
-		r.UpdateContext = setUpdateOpHandler(update)
+	if def.Update.ApiCallerFn != nil {
+		r.UpdateContext = setUpdateOpHandler(def.Update)
 	} else {
 		r.UpdateContext = notImplementedHandler("update")
 	}
-	if delete.ApiCallerFn != nil {
-		r.DeleteContext = setDeleteOpHandler(delete)
+	if def.Delete.ApiCallerFn != nil {
+		r.DeleteContext = setDeleteOpHandler(def.Delete)
 	} else {
 		r.DeleteContext = notImplementedHandler("delete")
 	}
