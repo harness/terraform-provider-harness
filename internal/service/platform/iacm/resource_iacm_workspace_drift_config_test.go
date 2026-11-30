@@ -192,7 +192,7 @@ var workspaceDriftConfigDefinitions = func(p workspaceDriftConfigTests) []contra
 }
 
 type workspaceDriftConfigTests struct {
-	org, project, workspace, pipeline string
+	org, project, workspace, workspace2, pipeline string
 	// runEvery and updatedRunEvery are unique prime numbers per test (unit: minutes).
 	// Using distinct primes means any stale GET value can be fingerprinted to the exact
 	// prior test that wrote it, ruling out test-design issues as the cause of failures.
@@ -212,6 +212,7 @@ func (p workspaceDriftConfigTests) requiredEnv() []string {
 		"IACM_WORKSPACE_DRIFT_ORG_ID",
 		"IACM_WORKSPACE_DRIFT_PROJECT_ID",
 		"IACM_WORKSPACE_DRIFT_WORKSPACE_ID",
+		"IACM_WORKSPACE_DRIFT_WORKSPACE2_ID",
 		"IACM_WORKSPACE_DRIFT_PIPELINE_ID",
 	}
 }
@@ -444,10 +445,11 @@ var workspaceDriftConfigDebugSettings = contractv1.DebugSettings{
 
 func TestAccResourceIacmWorkspaceDriftConfig(t *testing.T) {
 	p := workspaceDriftConfigTests{
-		org:      os.Getenv("IACM_WORKSPACE_DRIFT_ORG_ID"),
-		project:  os.Getenv("IACM_WORKSPACE_DRIFT_PROJECT_ID"),
-		workspace: os.Getenv("IACM_WORKSPACE_DRIFT_WORKSPACE_ID"),
-		pipeline: os.Getenv("IACM_WORKSPACE_DRIFT_PIPELINE_ID"),
+		org:        os.Getenv("IACM_WORKSPACE_DRIFT_ORG_ID"),
+		project:    os.Getenv("IACM_WORKSPACE_DRIFT_PROJECT_ID"),
+		workspace:  os.Getenv("IACM_WORKSPACE_DRIFT_WORKSPACE_ID"),
+		workspace2: os.Getenv("IACM_WORKSPACE_DRIFT_WORKSPACE2_ID"),
+		pipeline:   os.Getenv("IACM_WORKSPACE_DRIFT_PIPELINE_ID"),
 	}
 	c := contractv1.ResourceAccTestContractV1{
 		GetSerializerKey: p.serializerKey,

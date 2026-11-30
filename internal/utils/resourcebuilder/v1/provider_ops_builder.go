@@ -57,8 +57,8 @@ type ResourceProviderImplData any
 type PollErrorKind int
 
 const (
-	// PollErrorUnspecified indicates no error occurred.
-	PollErrorUnspecified PollErrorKind = iota
+	// PollErrorNone indicates no error occurred.
+	PollErrorNone PollErrorKind = iota
 
 	// PollErrorRetryable indicates a transient failure.
 	// Polling continues within the configured bounds.
@@ -114,6 +114,12 @@ type PollDefinition struct {
 	// ResourceComparatorFn compares desired state against the latest observed state;
 	// returns true when the resource has converged.
 	ResourceComparatorFn ResourceStateComparatorFn
+	// CanReturnResourceState indicates whether PollFn returns the full authoritative
+	// resource state on convergence. When true, the op handler applies
+	// ReadAfterConverge.ApplyStateMappings directly to the last observed state —
+	// no separate read call is made. When false, the handler calls
+	// ReadAfterConverge.ReadApiCallerFn to fetch authoritative state after convergence.
+	CanReturnResourceState bool
 }
 
 // ResourceOpDefinition holds fields common to all mutating operations (Create, Update, Delete).
@@ -129,9 +135,10 @@ type ResourceOpDefinition struct {
 	// PollDefinition controls convergence polling after the mutating call.
 	// Required when ApiOpModel is AsyncApiOp.
 	PollDefinition *PollDefinition
-	// ApplyStateMappings writes the observed post-op state into Terraform schema state.
-	// Called after convergence for AsyncApiOp; optional for SyncApiOp (no observed state produced).
-	ApplyStateMappings ApplyStateMappingsFn
+	// ReadAfterConverge is called by the op handler after polling converges to fetch
+	// authoritative state and apply it to Terraform schema. Required for create and
+	// update AsyncApiOp; not used for delete.
+	ReadAfterConverge ReadOpApiDefinition
 	// ProviderImplData is opaque, caller-defined data passed unchanged to the operation callbacks.
 	ProviderImplData ResourceProviderImplData
 }
@@ -286,10 +293,8 @@ func handleCreateOp(op CreateOpApiDefinition, ctx context.Context, d *schema.Res
 		if err != nil {
 			return diag.FromErr(fmt.Errorf("create API succeeded; converge resource: %w", err))
 		}
-		if op.ApplyStateMappings != nil {
-			if err := op.ApplyStateMappings(observed, d); err != nil {
-				return diag.FromErr(fmt.Errorf("create API succeeded; map resource state: %w", err))
-			}
+		if diags := applyConvergedState(op.PollDefinition.CanReturnResourceState, observed, op.ReadAfterConverge, ctx, d, meta, "create"); diags != nil {
+			return diags
 		}
 	}
 	return nil
@@ -329,10 +334,8 @@ func handleUpdateOp(op UpdateOpApiDefinition, ctx context.Context, d *schema.Res
 		if err != nil {
 			return diag.FromErr(fmt.Errorf("update API succeeded; converge resource: %w", err))
 		}
-		if op.ApplyStateMappings != nil {
-			if err := op.ApplyStateMappings(observed, d); err != nil {
-				return diag.FromErr(fmt.Errorf("update API succeeded; map resource state: %w", err))
-			}
+		if diags := applyConvergedState(op.PollDefinition.CanReturnResourceState, observed, op.ReadAfterConverge, ctx, d, meta, "update"); diags != nil {
+			return diags
 		}
 	}
 	return nil
@@ -351,14 +354,34 @@ func handleDeleteOp(op DeleteOpApiDefinition, ctx context.Context, d *schema.Res
 		return diag.FromErr(fmt.Errorf("delete remote resource: %w", err))
 	}
 	if op.ApiOpModel == AsyncApiOp {
-		observed, err := pollUntilConverged(ctx, d, meta, desired, *op.PollDefinition, op.ProviderImplData)
-		if err != nil {
+		if _, err := pollUntilConverged(ctx, d, meta, desired, *op.PollDefinition, op.ProviderImplData); err != nil {
 			return diag.FromErr(fmt.Errorf("delete API succeeded; converge resource: %w", err))
 		}
-		if op.ApplyStateMappings != nil {
-			if err := op.ApplyStateMappings(observed, d); err != nil {
-				return diag.FromErr(fmt.Errorf("delete API succeeded; map resource state: %w", err))
+		markResourceForStateRemoval(d)
+	}
+	return nil
+}
+
+func applyConvergedState(canReturnResourceState bool, observed ResourceState, readDef ReadOpApiDefinition, ctx context.Context, d *schema.ResourceData, meta interface{}, opName string) diag.Diagnostics {
+	if canReturnResourceState {
+		if readDef.ApplyStateMappings != nil {
+			if err := readDef.ApplyStateMappings(observed, d); err != nil {
+				return diag.FromErr(fmt.Errorf("%s API succeeded; map resource state: %w", opName, err))
 			}
+		}
+		return nil
+	}
+	observed, err := readDef.ReadApiCallerFn(ctx, d, meta, readDef.ProviderImplData)
+	if err != nil {
+		return diag.FromErr(fmt.Errorf("%s API succeeded; read after converge: %w", opName, err))
+	}
+	if readDef.HandleNotFoundFn != nil && readDef.HandleNotFoundFn(observed) {
+		markResourceForStateRemoval(d)
+		return nil
+	}
+	if readDef.ApplyStateMappings != nil {
+		if err := readDef.ApplyStateMappings(observed, d); err != nil {
+			return diag.FromErr(fmt.Errorf("%s API succeeded; map resource state: %w", opName, err))
 		}
 	}
 	return nil
@@ -403,6 +426,9 @@ func validateCreateOp(op CreateOpApiDefinition) error {
 		if err := isPollDefinitionMissing(op.PollDefinition); err != nil {
 			return err
 		}
+		if !op.PollDefinition.CanReturnResourceState && op.ReadAfterConverge.ReadApiCallerFn == nil {
+			return errors.New("ReadAfterConverge.ReadApiCallerFn is required when PollDefinition.CanReturnResourceState is false")
+		}
 	}
 	return nil
 }
@@ -420,6 +446,9 @@ func validateUpdateOp(op UpdateOpApiDefinition) error {
 		}
 		if err := isPollDefinitionMissing(op.PollDefinition); err != nil {
 			return err
+		}
+		if !op.PollDefinition.CanReturnResourceState && op.ReadAfterConverge.ReadApiCallerFn == nil {
+			return errors.New("ReadAfterConverge.ReadApiCallerFn is required when PollDefinition.CanReturnResourceState is false")
 		}
 	}
 	return nil
@@ -473,6 +502,7 @@ func pollUntilConverged(ctx context.Context, d *schema.ResourceData, meta interf
 	if err := sleepOrCancel(ctx, p.InitialWait); err != nil {
 		return nil, err
 	}
+	var lastRetryableErr error
 	for attempt := 1; p.MaxAttempts == 0 || attempt <= p.MaxAttempts; attempt++ {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -485,33 +515,46 @@ func pollUntilConverged(ctx context.Context, d *schema.ResourceData, meta interf
 		observed, pollErrKind, err := p.PollFn(attemptCtx, d, meta, implData)
 		attemptErr := attemptCtx.Err()
 		cancelAttempt()
-		if err != nil {
-			if pollErrKind == PollErrorTerminal {
-				return nil, fmt.Errorf("poll attempt %d (terminal): %w", attempt, err)
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, ctxErr
+		}
+		switch pollErrKind {
+		case PollErrorRetryable:
+			if err == nil {
+				return nil, fmt.Errorf("poll attempt %d: retryable error kind without error", attempt)
 			}
-			if pollErrKind == PollErrorRetryable {
-				if p.MaxAttempts > 0 && attempt == p.MaxAttempts {
-					break
-				}
-				if err := sleepOrCancel(ctx, p.PollInterval); err != nil {
-					return nil, err
-				}
-				continue
+			if attemptErr != nil && !errors.Is(err, attemptErr) {
+				lastRetryableErr = errors.Join(err, attemptErr)
+			} else {
+				lastRetryableErr = err
 			}
-			return nil, fmt.Errorf("poll attempt %d: %w", attempt, err)
-		}
-		if attemptErr != nil {
-			return nil, fmt.Errorf("poll attempt %d: %w", attempt, attemptErr)
-		}
-		done, err := p.ResourceComparatorFn(desired, observed)
-		if err != nil {
-			return nil, fmt.Errorf("compare attempt %d: %w", attempt, err)
-		}
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		if done {
-			return observed, nil
+		case PollErrorTerminal:
+			if err == nil {
+				return nil, fmt.Errorf("poll attempt %d: terminal error kind without error", attempt)
+			}
+			if attemptErr != nil && !errors.Is(err, attemptErr) {
+				err = errors.Join(err, attemptErr)
+			}
+			return nil, fmt.Errorf("poll attempt %d (terminal): %w", attempt, err)
+		case PollErrorNone:
+			if err != nil {
+				return nil, fmt.Errorf("poll attempt %d: unexpected error on success path: %w", attempt, err)
+			}
+			if attemptErr != nil {
+				return nil, fmt.Errorf("poll attempt %d: %w", attempt, attemptErr)
+			}
+			done, compareErr := p.ResourceComparatorFn(desired, observed)
+			if compareErr != nil {
+				return nil, fmt.Errorf("compare attempt %d: %w", attempt, compareErr)
+			}
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return nil, ctxErr
+			}
+			if done {
+				return observed, nil
+			}
+		default:
+			return nil, fmt.Errorf("poll attempt %d: invalid PollErrorKind %d", attempt, pollErrKind)
 		}
 		if p.MaxAttempts > 0 && attempt == p.MaxAttempts {
 			break
@@ -519,6 +562,9 @@ func pollUntilConverged(ctx context.Context, d *schema.ResourceData, meta interf
 		if err := sleepOrCancel(ctx, p.PollInterval); err != nil {
 			return nil, err
 		}
+	}
+	if lastRetryableErr != nil {
+		return nil, fmt.Errorf("did not converge within %d attempts; last retryable error: %w", p.MaxAttempts, lastRetryableErr)
 	}
 	return nil, fmt.Errorf("did not converge within %d attempts", p.MaxAttempts)
 }
@@ -535,15 +581,20 @@ func sleepOrCancel(ctx context.Context, d time.Duration) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	if d < 0 {
+		return fmt.Errorf("sleep duration cannot be negative: %s", d)
+	}
 	if d == 0 {
 		return nil
 	}
-	t := time.NewTimer(d)
-	defer t.Stop()
+
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+
 	select {
 	case <-ctx.Done():
 		return ctx.Err()
-	case <-t.C:
-		return nil
+	case <-timer.C:
+		return ctx.Err()
 	}
 }

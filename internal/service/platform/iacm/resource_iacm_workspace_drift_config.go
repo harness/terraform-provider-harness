@@ -45,6 +45,15 @@ func ResourceIacmWorkspaceDriftConfig() *schema.Resource {
 	return resource
 }
 
+func workspaceDriftReadAfterConverge() resourcebuilder.ReadOpApiDefinition {
+	return resourcebuilder.ReadOpApiDefinition{
+		ReadApiCallerFn:    readWorkspaceDriftImpl,
+		HandleNotFoundFn:   workspaceDriftHandleNotFoundImpl,
+		ApplyStateMappings: applyWorkspaceDriftCreateMappingsImpl,
+		ProviderImplData:   &workspaceDriftImplData{},
+	}
+}
+
 func newWorkspaceDriftCreateOp() resourcebuilder.CreateOpApiDefinition {
 	return resourcebuilder.CreateOpApiDefinition{
 		ResourceOpDefinition: resourcebuilder.ResourceOpDefinition{
@@ -54,11 +63,11 @@ func newWorkspaceDriftCreateOp() resourcebuilder.CreateOpApiDefinition {
 				Source:              resourcebuilder.SourceTerraformConfig,
 				ToStateFromSourceFn: getWorkspaceDriftStateFromTerraformConfigImpl,
 			},
-			PollDefinition:     workspaceDriftPollDef(compareWorkspaceDriftCreateStateImpl),
-			ApplyStateMappings: applyWorkspaceDriftCreateMappingsImpl,
-			ProviderImplData:   &workspaceDriftImplData{},
+			PollDefinition:    workspaceDriftPollDef(compareWorkspaceDriftCreateStateImpl),
+			ReadAfterConverge: workspaceDriftReadAfterConverge(),
+			ProviderImplData:  &workspaceDriftImplData{},
 		},
-		GetResourceID: getWorkspaceDriftResourceIDImpl,
+		GetResourceID: getWorkspaceDriftIDImpl,
 	}
 }
 
@@ -80,9 +89,9 @@ func newWorkspaceDriftUpdateOp() resourcebuilder.UpdateOpApiDefinition {
 				Source:              resourcebuilder.SourceTerraformConfig,
 				ToStateFromSourceFn: getWorkspaceDriftStateFromTerraformConfigImpl,
 			},
-			PollDefinition:     workspaceDriftPollDef(compareWorkspaceDriftUpdateStateImpl),
-			ApplyStateMappings: applyWorkspaceDriftUpdateMappingsImpl,
-			ProviderImplData:   &workspaceDriftImplData{},
+			PollDefinition:    workspaceDriftPollDef(compareWorkspaceDriftUpdateStateImpl),
+			ReadAfterConverge: workspaceDriftReadAfterConverge(),
+			ProviderImplData:  &workspaceDriftImplData{},
 		},
 	}
 }
@@ -251,7 +260,7 @@ func unmarshalIacmErrMsg(err error) error {
 }
 
 func createWorkspaceDriftImpl(ctx context.Context, d *schema.ResourceData, meta interface{}, implData resourcebuilder.ResourceProviderImplData) error {
-	if _, err := getWorkspaceDriftResourceIDImpl(d); err != nil {
+	if _, err := getWorkspaceDriftIDImpl(d); err != nil {
 		return fmt.Errorf("validate workspace drift identity: %w", err)
 	}
 	_ = implData.(*workspaceDriftImplData)
@@ -277,7 +286,7 @@ func createWorkspaceDriftImpl(ctx context.Context, d *schema.ResourceData, meta 
 }
 
 func deleteWorkspaceDriftImpl(ctx context.Context, d *schema.ResourceData, meta interface{}, implData resourcebuilder.ResourceProviderImplData) error {
-	if _, err := getWorkspaceDriftResourceIDImpl(d); err != nil {
+	if _, err := getWorkspaceDriftIDImpl(d); err != nil {
 		return fmt.Errorf("validate workspace drift identity: %w", err)
 	}
 	_ = implData.(*workspaceDriftImplData)
@@ -302,7 +311,7 @@ func pollWorkspaceDriftImpl(ctx context.Context, d *schema.ResourceData, meta in
 	if err != nil {
 		return nil, resourcebuilder.PollErrorRetryable, err
 	}
-	return state, resourcebuilder.PollErrorUnspecified, nil
+	return state, resourcebuilder.PollErrorNone, nil
 }
 
 func readWorkspaceDriftImpl(ctx context.Context, d *schema.ResourceData, meta interface{}, implData resourcebuilder.ResourceProviderImplData) (resourcebuilder.ResourceState, error) {
@@ -369,7 +378,7 @@ func compareWorkspaceDriftDeleteStateImpl(expected, actual resourcebuilder.Resou
 	return got.Enabled == want.Enabled, nil
 }
 
-func getWorkspaceDriftResourceIDImpl(d *schema.ResourceData) (string, error) {
+func getWorkspaceDriftIDImpl(d *schema.ResourceData) (string, error) {
 	fields := []string{"org_id", "project_id", "workspace_id", "provisioner_type"}
 	parts := make([]string, 0, len(fields))
 	for _, field := range fields {
