@@ -231,11 +231,11 @@ type VerifierDefinition struct {
 // Supported=false requires a non-empty UnsupportedReason. Supported tests must supply
 // the callbacks relevant to their scenario.
 type ContractDefinition struct {
-	TestName          TestName
-	Supported         bool
-	UnsupportedReason string
-	Description       string
-	IsRunParallel     bool
+	TestName                  TestName
+	Supported                 bool
+	UnsupportedReason         string
+	Description               string
+	IsRunParallel             bool
 	GetTerraformConfig        func() string
 	GetUpdatedTerraformConfig func() string
 	Verifiers                 VerifierDefinition

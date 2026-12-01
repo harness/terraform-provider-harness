@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"net/http"
 	"strings"
 	"time"
 
@@ -119,11 +120,11 @@ func newWorkspaceDriftImportOp() resourcebuilder.ImportOpDefinition {
 
 func workspaceDriftPollDef(comparator resourcebuilder.ResourceStateComparatorFn) *resourcebuilder.PollDefinition {
 	return &resourcebuilder.PollDefinition{
-		InitialWait:          30 * time.Millisecond,
-		PollInterval:         500 * time.Millisecond,
-		MaxAttempts:          36,
-		EachPollTimeout:      1500 * time.Millisecond,
-		MaxTimeout:           3 * time.Minute,
+		InitialWait:          500 * time.Millisecond,
+		PollInterval:         2 * time.Second,
+		MaxAttempts:          0,
+		EachPollTimeout:      10 * time.Second,
+		MaxTimeout:           5 * time.Minute,
 		PollFn:               pollWorkspaceDriftImpl,
 		ResourceComparatorFn: comparator,
 	}
@@ -326,6 +327,9 @@ func readWorkspaceDriftImpl(ctx context.Context, d *schema.ResourceData, meta in
 		defer response.Body.Close()
 	}
 	if err != nil {
+		if response != nil && response.StatusCode == http.StatusNotFound {
+			return workspaceDriftState{Enabled: false}, nil
+		}
 		err = unmarshalIacmErrMsg(err)
 		log.Printf("[ERROR] readWorkspaceDriftImpl: %v", err)
 		return nil, err

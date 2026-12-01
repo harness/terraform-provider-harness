@@ -3,12 +3,12 @@
 page_title: "harness_platform_iacm_workspace_drift_config Resource - terraform-provider-harness"
 subcategory: ""
 description: |-
-  Resource for managing IaCM workspace-level drift detection configuration. Enables scheduled drift detection for an individual workspace for a given provisioner.
+  Resource for IaCM workspace-level drift detection configuration
 ---
 
 # harness_platform_iacm_workspace_drift_config (Resource)
 
-Resource for managing IaCM workspace-level drift detection configuration. Enables scheduled drift detection for an individual workspace for a given provisioner.
+Resource for IaCM workspace-level drift detection configuration
 
 
 
@@ -25,21 +25,8 @@ Resource for managing IaCM workspace-level drift detection configuration. Enable
 - `run_every_unit` (String) Unit for the run_every interval. Valid values: seconds (1–59), minutes (1–59), hours (1–24), days (1–31).
 - `workspace_id` (String) Workspace identifier to configure drift detection for.
 
-### Optional
-
-- `timeouts` (Block, Optional) (see [below for nested schema](#nestedblock--timeouts))
-
 ### Read-Only
 
 - `enabled` (Boolean) Whether workspace-level drift automation is currently enabled.
 - `id` (String) The ID of this resource.
 - `trigger_id` (String) Generated trigger identifier assigned by the backend when drift is enabled.
-
-<a id="nestedblock--timeouts"></a>
-### Nested Schema for `timeouts`
-
-Optional:
-
-- `create` (String)
-- `delete` (String)
-- `update` (String)
