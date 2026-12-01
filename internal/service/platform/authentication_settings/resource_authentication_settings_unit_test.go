@@ -160,6 +160,11 @@ func newFakeAuthSettingsSession(t *testing.T) (*fakeAuthSettingsServer, *interna
 	return fake, &internal.Session{AccountId: testAuthSettingsAccount, PLClient: nextgen.NewAPIClient(cfg)}
 }
 
+func testAuthSettingsResourceData(t *testing.T) *schema.ResourceData {
+	t.Helper()
+	return schema.TestResourceDataRaw(t, ResourceAuthenticationSettings().Schema, map[string]interface{}{})
+}
+
 func boolPtr(b bool) *bool { return &b }
 
 func TestUnitAuthSettingsReadPopulatesState(t *testing.T) {
@@ -524,7 +529,7 @@ func TestUnitSetTwoFactorAuth(t *testing.T) {
 
 	t.Run("enable succeeds", func(t *testing.T) {
 		fake, session := newFakeAuthSettingsSession(t)
-		diags := setTwoFactorAuth(ctx, session.PLClient, true)
+		diags := setTwoFactorAuth(ctx, session.PLClient, testAuthSettingsResourceData(t), true)
 		require.False(t, diags.HasError(), "%v", diags)
 		require.Len(t, fake.twoFactorReqs, 1)
 		assert.True(t, fake.twoFactorReqs[0].AdminOverrideTwoFactorEnabled)
@@ -533,7 +538,7 @@ func TestUnitSetTwoFactorAuth(t *testing.T) {
 	t.Run("enable without confirmation is an error", func(t *testing.T) {
 		fake, session := newFakeAuthSettingsSession(t)
 		fake.twoFactorResult = boolPtr(false)
-		diags := setTwoFactorAuth(ctx, session.PLClient, true)
+		diags := setTwoFactorAuth(ctx, session.PLClient, testAuthSettingsResourceData(t), true)
 		require.True(t, diags.HasError())
 		assert.Contains(t, diags[0].Summary, "two-factor")
 	})
@@ -541,14 +546,14 @@ func TestUnitSetTwoFactorAuth(t *testing.T) {
 	t.Run("disable succeeds with resource=false", func(t *testing.T) {
 		fake, session := newFakeAuthSettingsSession(t)
 		fake.twoFactor = true
-		diags := setTwoFactorAuth(ctx, session.PLClient, false)
+		diags := setTwoFactorAuth(ctx, session.PLClient, testAuthSettingsResourceData(t), false)
 		require.False(t, diags.HasError(), "%v", diags)
 	})
 
 	t.Run("api error is propagated", func(t *testing.T) {
 		fake, session := newFakeAuthSettingsSession(t)
 		fake.failTwoFactor = http.StatusBadRequest
-		diags := setTwoFactorAuth(ctx, session.PLClient, true)
+		diags := setTwoFactorAuth(ctx, session.PLClient, testAuthSettingsResourceData(t), true)
 		assert.True(t, diags.HasError())
 	})
 }
@@ -558,7 +563,7 @@ func TestUnitUpdateWhitelistedDomains(t *testing.T) {
 
 	t.Run("nil clears with an empty array", func(t *testing.T) {
 		fake, session := newFakeAuthSettingsSession(t)
-		diags := updateWhitelistedDomains(ctx, session.PLClient, nil)
+		diags := updateWhitelistedDomains(ctx, session.PLClient, testAuthSettingsResourceData(t), nil)
 		require.False(t, diags.HasError(), "%v", diags)
 		require.Len(t, fake.domainReqs, 1)
 		assert.NotNil(t, fake.domainReqs[0])
@@ -567,7 +572,7 @@ func TestUnitUpdateWhitelistedDomains(t *testing.T) {
 
 	t.Run("values are sent through", func(t *testing.T) {
 		fake, session := newFakeAuthSettingsSession(t)
-		diags := updateWhitelistedDomains(ctx, session.PLClient, []string{"example.com"})
+		diags := updateWhitelistedDomains(ctx, session.PLClient, testAuthSettingsResourceData(t), []string{"example.com"})
 		require.False(t, diags.HasError(), "%v", diags)
 		require.Len(t, fake.domainReqs, 1)
 		assert.Equal(t, []string{"example.com"}, fake.domainReqs[0])
@@ -576,7 +581,7 @@ func TestUnitUpdateWhitelistedDomains(t *testing.T) {
 	t.Run("resource=false is an error", func(t *testing.T) {
 		fake, session := newFakeAuthSettingsSession(t)
 		fake.domainsResult = boolPtr(false)
-		diags := updateWhitelistedDomains(ctx, session.PLClient, []string{"example.com"})
+		diags := updateWhitelistedDomains(ctx, session.PLClient, testAuthSettingsResourceData(t), []string{"example.com"})
 		require.True(t, diags.HasError())
 		assert.Contains(t, diags[0].Summary, "whitelisted domains")
 	})
@@ -584,7 +589,7 @@ func TestUnitUpdateWhitelistedDomains(t *testing.T) {
 	t.Run("api error is propagated", func(t *testing.T) {
 		fake, session := newFakeAuthSettingsSession(t)
 		fake.failDomains = http.StatusBadRequest
-		diags := updateWhitelistedDomains(ctx, session.PLClient, []string{"example.com"})
+		diags := updateWhitelistedDomains(ctx, session.PLClient, testAuthSettingsResourceData(t), []string{"example.com"})
 		assert.True(t, diags.HasError())
 	})
 }
@@ -595,7 +600,7 @@ func TestUnitSetSessionTimeout(t *testing.T) {
 
 	t.Run("success", func(t *testing.T) {
 		fake, session := newFakeAuthSettingsSession(t)
-		diags := setSessionTimeout(ctx, session.PLClient, settings)
+		diags := setSessionTimeout(ctx, session.PLClient, testAuthSettingsResourceData(t), settings)
 		require.False(t, diags.HasError(), "%v", diags)
 		require.Len(t, fake.sessionReqs, 1)
 		assert.Equal(t, settings, fake.sessionReqs[0])
@@ -604,7 +609,7 @@ func TestUnitSetSessionTimeout(t *testing.T) {
 	t.Run("resource=false is an error", func(t *testing.T) {
 		fake, session := newFakeAuthSettingsSession(t)
 		fake.sessionResult = boolPtr(false)
-		diags := setSessionTimeout(ctx, session.PLClient, settings)
+		diags := setSessionTimeout(ctx, session.PLClient, testAuthSettingsResourceData(t), settings)
 		require.True(t, diags.HasError())
 		assert.Contains(t, diags[0].Summary, "session timeout")
 	})
@@ -612,7 +617,7 @@ func TestUnitSetSessionTimeout(t *testing.T) {
 	t.Run("api error is propagated", func(t *testing.T) {
 		fake, session := newFakeAuthSettingsSession(t)
 		fake.failSession = http.StatusBadRequest
-		diags := setSessionTimeout(ctx, session.PLClient, settings)
+		diags := setSessionTimeout(ctx, session.PLClient, testAuthSettingsResourceData(t), settings)
 		assert.True(t, diags.HasError())
 	})
 }
@@ -622,7 +627,7 @@ func TestUnitSetPublicAccess(t *testing.T) {
 
 	t.Run("success", func(t *testing.T) {
 		fake, session := newFakeAuthSettingsSession(t)
-		diags := setPublicAccess(ctx, session.PLClient, true)
+		diags := setPublicAccess(ctx, session.PLClient, testAuthSettingsResourceData(t), true)
 		require.False(t, diags.HasError(), "%v", diags)
 		require.Len(t, fake.publicAccessReqs, 1)
 		assert.True(t, fake.publicAccessReqs[0])
@@ -631,7 +636,7 @@ func TestUnitSetPublicAccess(t *testing.T) {
 	t.Run("resource=false is an error", func(t *testing.T) {
 		fake, session := newFakeAuthSettingsSession(t)
 		fake.publicAccessResult = boolPtr(false)
-		diags := setPublicAccess(ctx, session.PLClient, true)
+		diags := setPublicAccess(ctx, session.PLClient, testAuthSettingsResourceData(t), true)
 		require.True(t, diags.HasError())
 		assert.Contains(t, diags[0].Summary, "public access")
 	})
@@ -639,7 +644,7 @@ func TestUnitSetPublicAccess(t *testing.T) {
 	t.Run("api error is propagated", func(t *testing.T) {
 		fake, session := newFakeAuthSettingsSession(t)
 		fake.failPublicAccess = http.StatusBadRequest
-		diags := setPublicAccess(ctx, session.PLClient, true)
+		diags := setPublicAccess(ctx, session.PLClient, testAuthSettingsResourceData(t), true)
 		assert.True(t, diags.HasError())
 	})
 }

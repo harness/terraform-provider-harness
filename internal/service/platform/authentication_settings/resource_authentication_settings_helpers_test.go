@@ -14,15 +14,16 @@ func TestNormalizeWhitelistedDomain(t *testing.T) {
 	}{
 		{"plain domain", "example.com", "example.com"},
 		{"www prefix", "www.example.com", "example.com"},
+		{"double www stripped (Java replace removes every occurrence)", "www.www.example.com", "example.com"},
+		{"www mid-string stripped (Java replace is not prefix-only)", "awww.b.com", "ab.com"},
 		{"http scheme", "http://example.com", "example.com"},
-		{"https scheme", "https://example.com", "example.com"},
+		{"https scheme kept (backend only replaces http://)", "https://example.com", "https://example.com"},
 		{"http scheme with www", "http://www.example.com", "example.com"},
-		{"https scheme with www", "https://www.example.com", "example.com"},
-		{"uppercase", "EXAMPLE.COM", "example.com"},
-		{"uppercase www", "WWW.EXAMPLE.COM", "example.com"},
+		{"https scheme with www", "https://www.example.com", "https://example.com"},
+		{"uppercase preserved (backend does not lowercase)", "EXAMPLE.COM", "EXAMPLE.COM"},
+		{"uppercase www preserved (backend replace is case-sensitive)", "WWW.EXAMPLE.COM", "WWW.EXAMPLE.COM"},
 		{"surrounding whitespace", "  example.com  ", "example.com"},
-		{"trailing slash", "example.com/", "example.com"},
-		{"scheme, www and trailing slash", "https://www.example.com/", "example.com"},
+		{"trailing slash preserved (backend does not strip it)", "example.com/", "example.com/"},
 		{"subdomain preserved", "sub.example.co.uk", "sub.example.co.uk"},
 	}
 
@@ -72,11 +73,9 @@ func TestHashNormalizedDomain(t *testing.T) {
 	// so a config value matches the API-returned value without a spurious diff.
 	equivalent := []string{
 		"www.example.com",
+		"www.www.example.com",
 		"http://example.com",
-		"https://example.com",
 		"http://www.example.com",
-		"https://www.example.com/",
-		"EXAMPLE.COM",
 		" example.com ",
 	}
 	for _, v := range equivalent {
@@ -84,5 +83,6 @@ func TestHashNormalizedDomain(t *testing.T) {
 	}
 
 	assert.NotEqual(t, base, hashNormalizedDomain("other.com"))
+	assert.NotEqual(t, base, hashNormalizedDomain("EXAMPLE.COM"))
 	assert.NotEqual(t, hashNormalizedDomain("a.example.com"), hashNormalizedDomain("b.example.com"))
 }

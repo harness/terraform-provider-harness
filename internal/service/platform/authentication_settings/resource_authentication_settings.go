@@ -132,8 +132,10 @@ func resourceAuthenticationSettingsRead(ctx context.Context, d *schema.ResourceD
 func resourceAuthenticationSettingsCreateOrUpdate(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
 	c, ctx := meta.(*internal.Session).GetPlatformClientWithContext(ctx)
 
-	if diags := setTwoFactorAuth(ctx, c, d.Get("two_factor_enabled").(bool)); diags != nil {
-		return diags
+	if d.IsNewResource() || d.HasChange("two_factor_enabled") {
+		if diags := setTwoFactorAuth(ctx, c, d, d.Get("two_factor_enabled").(bool)); diags != nil {
+			return diags
+		}
 	}
 
 	// Whitelisted domains and public access are written only when they change, so
@@ -156,7 +158,7 @@ func resourceAuthenticationSettingsCreateOrUpdate(ctx context.Context, d *schema
 		}
 	}
 	if applyWhitelistedDomains {
-		if diags := updateWhitelistedDomains(ctx, c, expandStringSet(d.Get("whitelisted_domains").(*schema.Set))); diags != nil {
+		if diags := updateWhitelistedDomains(ctx, c, d, expandStringSet(d.Get("whitelisted_domains").(*schema.Set))); diags != nil {
 			return diags
 		}
 	}
@@ -214,13 +216,13 @@ func resourceAuthenticationSettingsCreateOrUpdate(ctx context.Context, d *schema
 				}
 			}
 		}
-		if diags := setSessionTimeout(ctx, c, settings); diags != nil {
+		if diags := setSessionTimeout(ctx, c, d, settings); diags != nil {
 			return diags
 		}
 	}
 
 	if applyPublicAccess {
-		if diags := setPublicAccess(ctx, c, d.Get("public_access_enabled").(bool)); diags != nil {
+		if diags := setPublicAccess(ctx, c, d, d.Get("public_access_enabled").(bool)); diags != nil {
 			return diags
 		}
 	}
@@ -238,25 +240,25 @@ func resourceAuthenticationSettingsCreateOrUpdate(ctx context.Context, d *schema
 func resourceAuthenticationSettingsDelete(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
 	c, ctx := meta.(*internal.Session).GetPlatformClientWithContext(ctx)
 
-	if diags := setTwoFactorAuth(ctx, c, false); diags != nil {
+	if diags := setTwoFactorAuth(ctx, c, d, false); diags != nil {
 		return diags
 	}
 
-	if diags := updateWhitelistedDomains(ctx, c, nil); diags != nil {
+	if diags := updateWhitelistedDomains(ctx, c, d, nil); diags != nil {
 		return diags
 	}
 
-	return setPublicAccess(ctx, c, false)
+	return setPublicAccess(ctx, c, d, false)
 }
 
-func setTwoFactorAuth(ctx context.Context, c *nextgen.APIClient, enabled bool) diag.Diagnostics {
+func setTwoFactorAuth(ctx context.Context, c *nextgen.APIClient, d *schema.ResourceData, enabled bool) diag.Diagnostics {
 	req := nextgen.TwoFactorAdminOverrideSettings{
 		AdminOverrideTwoFactorEnabled: enabled,
 	}
 
 	resp, httpResp, err := c.AuthenticationSettingsApi.SetTwoFactorAuth(ctx, req, c.AccountId)
 	if err != nil {
-		return helpers.HandleApiError(err, nil, httpResp)
+		return helpers.HandleApiError(err, d, httpResp)
 	}
 
 	// The backend applies the change before returning, but only returns resource=true
@@ -270,7 +272,7 @@ func setTwoFactorAuth(ctx context.Context, c *nextgen.APIClient, enabled bool) d
 	return nil
 }
 
-func updateWhitelistedDomains(ctx context.Context, c *nextgen.APIClient, domains []string) diag.Diagnostics {
+func updateWhitelistedDomains(ctx context.Context, c *nextgen.APIClient, d *schema.ResourceData, domains []string) diag.Diagnostics {
 	if domains == nil {
 		// The API expects a JSON array; send an empty one to clear all domains.
 		domains = []string{}
@@ -278,7 +280,7 @@ func updateWhitelistedDomains(ctx context.Context, c *nextgen.APIClient, domains
 
 	resp, httpResp, err := c.AuthenticationSettingsApi.SetWhitelistedDomains(ctx, domains, c.AccountId)
 	if err != nil {
-		return helpers.HandleApiError(err, nil, httpResp)
+		return helpers.HandleApiError(err, d, httpResp)
 	}
 
 	if !resp.Resource {
@@ -288,10 +290,10 @@ func updateWhitelistedDomains(ctx context.Context, c *nextgen.APIClient, domains
 	return nil
 }
 
-func setSessionTimeout(ctx context.Context, c *nextgen.APIClient, settings nextgen.SessionTimeoutSettings) diag.Diagnostics {
+func setSessionTimeout(ctx context.Context, c *nextgen.APIClient, d *schema.ResourceData, settings nextgen.SessionTimeoutSettings) diag.Diagnostics {
 	resp, httpResp, err := c.AuthenticationSettingsApi.SetSessionTimeoutAtAccountLevel(ctx, settings, c.AccountId)
 	if err != nil {
-		return helpers.HandleApiError(err, nil, httpResp)
+		return helpers.HandleApiError(err, d, httpResp)
 	}
 
 	if !resp.Resource {
@@ -301,10 +303,10 @@ func setSessionTimeout(ctx context.Context, c *nextgen.APIClient, settings nextg
 	return nil
 }
 
-func setPublicAccess(ctx context.Context, c *nextgen.APIClient, enabled bool) diag.Diagnostics {
+func setPublicAccess(ctx context.Context, c *nextgen.APIClient, d *schema.ResourceData, enabled bool) diag.Diagnostics {
 	resp, httpResp, err := c.AuthenticationSettingsApi.SetPublicAccess(ctx, enabled, c.AccountId)
 	if err != nil {
-		return helpers.HandleApiError(err, nil, httpResp)
+		return helpers.HandleApiError(err, d, httpResp)
 	}
 
 	if !resp.Resource {
@@ -345,14 +347,12 @@ func expandStringSet(set *schema.Set) []string {
 }
 
 // normalizeWhitelistedDomain mirrors the server-side canonicalization in
-// AccountServiceImpl.updateWhitelistedDomains (scheme and "www." prefixes are
-// stripped before the value is stored).
+// AccountServiceImpl.updateWhitelistedDomains.
 func normalizeWhitelistedDomain(domain string) string {
-	domain = strings.ToLower(strings.TrimSpace(domain))
-	domain = strings.TrimPrefix(domain, "http://")
-	domain = strings.TrimPrefix(domain, "https://")
-	domain = strings.TrimPrefix(domain, "www.")
-	return strings.TrimSuffix(domain, "/")
+	domain = strings.TrimSpace(domain)
+	domain = strings.ReplaceAll(domain, "http://", "")
+	domain = strings.ReplaceAll(domain, "http:// www.", "")
+	return strings.ReplaceAll(domain, "www.", "")
 }
 
 // hashNormalizedDomain is the Set hash for whitelisted_domains. Hashing the
@@ -368,7 +368,7 @@ func hashNormalizedDomain(v interface{}) int {
 // AccountServiceImpl.updateWhitelistedDomains): IP addresses, CIDR ranges and
 // URLs with a scheme prefix. A "www." prefix is allowed - the API strips it.
 // The scheme check runs on the raw value, before normalization: normalizing
-// first would strip http(s):// and let scheme-prefixed URLs through to fail
+// first would strip http:// and let scheme-prefixed URLs through to fail
 // at apply time.
 func validateWhitelistedDomain(v interface{}, k string) (warnings []string, errors []error) {
 	value := v.(string)
