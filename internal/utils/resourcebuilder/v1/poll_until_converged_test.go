@@ -34,11 +34,11 @@ func TestPollUntilConverged(t *testing.T) {
 	desired := fakeState{value: 1}
 
 	tests := []struct {
-		name       string
-		poll       PollDefinition
-		wantErr    bool
+		name        string
+		poll        PollDefinition
+		wantErr     bool
 		errContains string
-		wantState  ResourceState
+		wantState   ResourceState
 	}{
 		{
 			name:      "converges on first attempt",
