@@ -110,7 +110,7 @@ func (c ResourceAccTestContractV1) run(t *testing.T) {
 	v, _ := contractLocks.LoadOrStore(key, &sync.Mutex{})
 	mu := v.(*sync.Mutex)
 	mu.Lock()
-	defer mu.Unlock()
+	t.Cleanup(mu.Unlock)
 	if c.PreRun != nil {
 		t.Logf("[contractv1] running PreRun")
 		if err := c.PreRun(t); err != nil {

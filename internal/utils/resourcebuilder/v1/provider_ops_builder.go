@@ -505,6 +505,9 @@ func pollUntilConverged(ctx context.Context, d *schema.ResourceData, meta interf
 	var lastRetryableErr error
 	for attempt := 1; p.MaxAttempts == 0 || attempt <= p.MaxAttempts; attempt++ {
 		if err := ctx.Err(); err != nil {
+			if lastRetryableErr != nil {
+				return nil, fmt.Errorf("%w; last retryable error: %w", err, lastRetryableErr)
+			}
 			return nil, err
 		}
 		attemptCtx := ctx
@@ -516,6 +519,9 @@ func pollUntilConverged(ctx context.Context, d *schema.ResourceData, meta interf
 		attemptErr := attemptCtx.Err()
 		cancelAttempt()
 		if ctxErr := ctx.Err(); ctxErr != nil {
+			if lastRetryableErr != nil {
+				return nil, fmt.Errorf("%w; last retryable error: %w", ctxErr, lastRetryableErr)
+			}
 			return nil, ctxErr
 		}
 		switch pollErrKind {
@@ -560,6 +566,9 @@ func pollUntilConverged(ctx context.Context, d *schema.ResourceData, meta interf
 			break
 		}
 		if err := sleepOrCancel(ctx, p.PollInterval); err != nil {
+			if lastRetryableErr != nil {
+				return nil, fmt.Errorf("%w; last retryable error: %w", err, lastRetryableErr)
+			}
 			return nil, err
 		}
 	}

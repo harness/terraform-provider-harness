@@ -308,14 +308,23 @@ func deleteWorkspaceDriftImpl(ctx context.Context, d *schema.ResourceData, meta 
 }
 
 func pollWorkspaceDriftImpl(ctx context.Context, d *schema.ResourceData, meta interface{}, implData resourcebuilder.ResourceProviderImplData) (resourcebuilder.ResourceState, resourcebuilder.PollErrorKind, error) {
-	state, err := readWorkspaceDriftImpl(ctx, d, meta, implData)
+	state, statusCode, err := readWorkspaceDriftWithStatus(ctx, d, meta, implData)
 	if err != nil {
+		// 4xx errors (except 429 Too Many Requests) are permanent — no point retrying.
+		if statusCode >= 400 && statusCode < 500 && statusCode != http.StatusTooManyRequests {
+			return nil, resourcebuilder.PollErrorTerminal, err
+		}
 		return nil, resourcebuilder.PollErrorRetryable, err
 	}
 	return state, resourcebuilder.PollErrorNone, nil
 }
 
 func readWorkspaceDriftImpl(ctx context.Context, d *schema.ResourceData, meta interface{}, implData resourcebuilder.ResourceProviderImplData) (resourcebuilder.ResourceState, error) {
+	state, _, err := readWorkspaceDriftWithStatus(ctx, d, meta, implData)
+	return state, err
+}
+
+func readWorkspaceDriftWithStatus(ctx context.Context, d *schema.ResourceData, meta interface{}, implData resourcebuilder.ResourceProviderImplData) (resourcebuilder.ResourceState, int, error) {
 	_ = implData.(*workspaceDriftImplData)
 	client, ctx := meta.(*internal.Session).GetPlatformClientWithContext(ctx)
 	result, response, err := client.IacmWorkspaceDriftConfigApi.GetIacmWorkspaceDriftConfig(
@@ -327,12 +336,16 @@ func readWorkspaceDriftImpl(ctx context.Context, d *schema.ResourceData, meta in
 		defer response.Body.Close()
 	}
 	if err != nil {
-		if response != nil && response.StatusCode == http.StatusNotFound {
-			return workspaceDriftState{Enabled: false}, nil
+		statusCode := 0
+		if response != nil {
+			statusCode = response.StatusCode
+		}
+		if statusCode == http.StatusNotFound {
+			return workspaceDriftState{Enabled: false}, statusCode, nil
 		}
 		err = unmarshalIacmErrMsg(err)
 		log.Printf("[ERROR] readWorkspaceDriftImpl: %v", err)
-		return nil, err
+		return nil, statusCode, err
 	}
 	return workspaceDriftState{
 		Enabled:      result.Enabled,
@@ -340,7 +353,7 @@ func readWorkspaceDriftImpl(ctx context.Context, d *schema.ResourceData, meta in
 		RunEvery:     result.RunEvery,
 		RunEveryUnit: result.RunEveryUnit,
 		TriggerID:    result.TriggerId,
-	}, nil
+	}, http.StatusOK, nil
 }
 
 // The managed resource represents enabled workspace drift automation,
