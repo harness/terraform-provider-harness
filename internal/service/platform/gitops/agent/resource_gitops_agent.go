@@ -3,6 +3,7 @@ package agent
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/antihax/optional"
 	hh "github.com/harness/harness-go-sdk/harness/helpers"
@@ -11,6 +12,7 @@ import (
 	"github.com/harness/terraform-provider-harness/internal"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/diag"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
+	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/validation"
 )
 
 func ResourceGitopsAgent() *schema.Resource {
@@ -21,7 +23,7 @@ func ResourceGitopsAgent() *schema.Resource {
 		ReadContext:   resourceGitopsAgentRead,
 		UpdateContext: resourceGitopsAgentUpdate,
 		DeleteContext: resourceGitopsAgentDelete,
-		Importer:      helpers.MultiLevelResourceImporter,
+		Importer:      resourceGitopsAgentImporter,
 		CustomizeDiff: func(ctx context.Context, diff *schema.ResourceDiff, i interface{}) error {
 			var e error
 			if diff.HasChange("project_id") && diff.Id() != "" {
@@ -53,6 +55,34 @@ func ResourceGitopsAgent() *schema.Resource {
 					return err
 				}
 			}
+
+			oldDrIdentifier, newDrIdentifier := diff.GetChange("disaster_recovery_identifier")
+			oldDrType, newDrType := diff.GetChange("disaster_recovery_type")
+			forceNewIdentifier, forceNewType, drErr := validateDisasterRecoveryDiff(
+				oldDrIdentifier.(string), newDrIdentifier.(string),
+				oldDrType.(string), newDrType.(string),
+				diff.Id() != "",
+			)
+			if drErr != nil {
+				if e != nil {
+					e = fmt.Errorf("%v: %w", e, drErr)
+				} else {
+					e = drErr
+				}
+			}
+			if forceNewIdentifier {
+				if fnErr := diff.ForceNew("disaster_recovery_identifier"); fnErr != nil {
+					return fnErr
+				}
+			}
+			// ResourceDiff.ForceNew errors on a key with no change, which is the case when
+			// disaster_recovery_type's diff is suppressed; forcing the identifier alone already replaces.
+			if forceNewType && diff.HasChange("disaster_recovery_type") {
+				if fnErr := diff.ForceNew("disaster_recovery_type"); fnErr != nil {
+					return fnErr
+				}
+			}
+
 			return e
 		},
 
@@ -163,6 +193,39 @@ func ResourceGitopsAgent() *schema.Resource {
 				Type:        schema.TypeString,
 				Computed:    true,
 			},
+			"disaster_recovery_identifier": {
+				Description:  "Disaster Recovery identifier of this agent node, unique within its DR group. All nodes (primary and secondary) of a DR group share the same `identifier` and are distinguished by this field. Required together with disaster_recovery_type.",
+				Type:         schema.TypeString,
+				Optional:     true,
+				RequiredWith: []string{"disaster_recovery_type"},
+				ValidateFunc: func(val interface{}, key string) ([]string, []error) {
+					v := val.(string)
+					if strings.Contains(v, ":") || strings.Contains(v, "/") {
+						return nil, []error{fmt.Errorf("%q must not contain ':' or '/', got: %s", key, v)}
+					}
+					return nil, nil
+				},
+			},
+			"disaster_recovery_type": {
+				Description:  "Disaster Recovery role of this agent node. Required together with disaster_recovery_identifier. Enum: \"PRIMARY\" \"SECONDARY\"",
+				Type:         schema.TypeString,
+				Optional:     true,
+				RequiredWith: []string{"disaster_recovery_identifier"},
+				ValidateFunc: validation.StringInSlice([]string{"PRIMARY", "SECONDARY"}, false),
+				DiffSuppressFunc: func(k, old, new string, d *schema.ResourceData) bool {
+					return old != ""
+				},
+			},
+			"disaster_recovery_live_type": {
+				Description: "The live Disaster Recovery role of this agent node as reported by the server. Populated by Read/Import only.",
+				Type:        schema.TypeString,
+				Computed:    true,
+			},
+			"uuid": {
+				Description: "UUID of the GitOps agent. Shared by every Disaster Recovery sibling under the same identifier.",
+				Type:        schema.TypeString,
+				Computed:    true,
+			},
 		},
 	}
 	return resource
@@ -194,10 +257,14 @@ func resourceGitopsAgentRead(ctx context.Context, d *schema.ResourceData, meta i
 	ctx = context.WithValue(ctx, nextgen.ContextAccessToken, hh.EnvVars.BearerToken.Get())
 	agentIdentifier := d.Get("identifier").(string)
 
-	resp, httpResp, err := c.AgentApi.AgentServiceForServerGet(ctx, agentIdentifier, c.AccountId, &nextgen.AgentsApiAgentServiceForServerGetOpts{
+	getOpts := &nextgen.AgentsApiAgentServiceForServerGetOpts{
 		OrgIdentifier:     optional.NewString(d.Get("org_id").(string)),
 		ProjectIdentifier: optional.NewString(d.Get("project_id").(string)),
-	})
+	}
+	if drIdentifier := d.Get("disaster_recovery_identifier").(string); drIdentifier != "" {
+		getOpts.DrIdentifier = optional.NewString(drIdentifier)
+	}
+	resp, httpResp, err := c.AgentApi.AgentServiceForServerGet(ctx, agentIdentifier, c.AccountId, getOpts)
 
 	if err != nil && httpResp != nil && httpResp.StatusCode != 404 {
 		return helpers.HandleApiError(err, d, httpResp)
@@ -259,13 +326,22 @@ func resourceGitopsAgentUpdate(ctx context.Context, d *schema.ResourceData, meta
 	agentIdentifier := d.Get("identifier").(string)
 	updateAgentRequest := buildCreateUpdateAgentRequest(d)
 	updateAgentRequest.AccountIdentifier = c.AccountId
+	// disaster_recovery_type's DiffSuppressFunc keeps the config-declared role in state even after
+	// an out-of-band promotion flips the live role; sending that stale role on Update could demote
+	// the current PRIMARY. Prefer the last-observed live role when one is known.
+	if updateAgentRequest.DisasterRecoveryNode != nil {
+		if liveType := d.Get("disaster_recovery_live_type").(string); liveType != "" {
+			drType := nextgen.V1DisasterRecoveryType(liveType)
+			updateAgentRequest.DisasterRecoveryNode.Type_ = &drType
+		}
+	}
 	resp, httpResp, err := c.AgentApi.AgentServiceForServerUpdate(ctx, *updateAgentRequest, agentIdentifier)
 
 	if err != nil {
 		return helpers.HandleApiError(err, d, httpResp)
 	}
 	if d.HasChange("token_rotation") {
-		newKey, err := regenerateAgentCredentials(ctx, meta.(*internal.Session), agentIdentifier, d.Get("org_id").(string), d.Get("project_id").(string))
+		newKey, err := regenerateAgentCredentials(ctx, meta.(*internal.Session), agentIdentifier, d.Get("org_id").(string), d.Get("project_id").(string), d.Get("disaster_recovery_identifier").(string))
 		if err != nil {
 			return diag.FromErr(err)
 		}
@@ -285,7 +361,26 @@ func resourceGitopsAgentUpdate(ctx context.Context, d *schema.ResourceData, meta
 		d.MarkNewResource()
 		return nil
 	}
-	readAgent(d, &resp)
+
+	drIdentifier := d.Get("disaster_recovery_identifier").(string)
+	if drIdentifier == "" {
+		readAgent(d, &resp)
+		return nil
+	}
+
+	// The server's DR update path always returns the group's PRIMARY record regardless of which
+	// node was targeted, so the Update response cannot be used to populate a SECONDARY's state.
+	// Discard it and re-fetch this node specifically via Get.
+	getResp, getHttpResp, err := c.AgentApi.AgentServiceForServerGet(ctx, agentIdentifier, c.AccountId, &nextgen.AgentsApiAgentServiceForServerGetOpts{
+		OrgIdentifier:     optional.NewString(d.Get("org_id").(string)),
+		ProjectIdentifier: optional.NewString(d.Get("project_id").(string)),
+		DrIdentifier:      optional.NewString(drIdentifier),
+		WithCredentials:   optional.NewBool(true),
+	})
+	if err != nil {
+		return helpers.HandleApiError(err, d, getHttpResp)
+	}
+	readAgent(d, &getResp)
 	return nil
 }
 
@@ -293,17 +388,90 @@ func resourceGitopsAgentDelete(ctx context.Context, d *schema.ResourceData, meta
 	c, ctx := meta.(*internal.Session).GetPlatformClientWithContext(ctx)
 	ctx = context.WithValue(ctx, nextgen.ContextAccessToken, hh.EnvVars.BearerToken.Get())
 	agentIdentifier := d.Get("identifier").(string)
+	orgId := d.Get("org_id").(string)
+	projectId := d.Get("project_id").(string)
+	drIdentifier := d.Get("disaster_recovery_identifier").(string)
 
-	_, httpResp, err := c.AgentApi.AgentServiceForServerDelete(ctx, agentIdentifier, &nextgen.AgentsApiAgentServiceForServerDeleteOpts{
+	if drIdentifier != "" && d.Get("disaster_recovery_live_type").(string) == "PRIMARY" {
+		// Check-then-act: a SECONDARY could be promoted or created between this check and the
+		// Delete call below. This is an accepted limitation, not an atomic guarantee.
+		getResp, getHttpResp, err := c.AgentApi.AgentServiceForServerGet(ctx, agentIdentifier, c.AccountId, &nextgen.AgentsApiAgentServiceForServerGetOpts{
+			OrgIdentifier:     optional.NewString(orgId),
+			ProjectIdentifier: optional.NewString(projectId),
+			DrIdentifier:      optional.NewString(drIdentifier),
+		})
+		if err != nil {
+			return helpers.HandleApiError(err, d, getHttpResp)
+		}
+		if getResp.DisasterRecoveryNode != nil && getResp.DisasterRecoveryNode.Type_ != nil &&
+			*getResp.DisasterRecoveryNode.Type_ == nextgen.PRIMARY_V1DisasterRecoveryType {
+			// DR siblings share the agent identifier; disaster_recovery_identifier is per-node, so it
+			// must not be passed here or the List returns only this node.
+			listResp, listHttpResp, err := c.AgentApi.AgentServiceForServerList(ctx, c.AccountId, d.Get("type").(string), &nextgen.AgentsApiAgentServiceForServerListOpts{
+				OrgIdentifier:     optional.NewString(orgId),
+				ProjectIdentifier: optional.NewString(projectId),
+				Identifier:        optional.NewString(agentIdentifier),
+				IncludeSecondary:  optional.NewBool(true),
+			})
+			if err != nil {
+				return helpers.HandleApiError(err, d, listHttpResp)
+			}
+			if hasLiveSecondarySibling(listResp.Content) {
+				return diag.Errorf("cannot delete live PRIMARY node '%s' of agent '%s' while SECONDARY sibling(s) still exist — promote a SECONDARY to PRIMARY first, or destroy the SECONDARY resource(s) first", drIdentifier, agentIdentifier)
+			}
+		}
+	}
+
+	deleteOpts := &nextgen.AgentsApiAgentServiceForServerDeleteOpts{
 		AccountIdentifier: optional.NewString(c.AccountId),
-		OrgIdentifier:     optional.NewString(d.Get("org_id").(string)),
-		ProjectIdentifier: optional.NewString(d.Get("project_id").(string)),
-	})
+		OrgIdentifier:     optional.NewString(orgId),
+		ProjectIdentifier: optional.NewString(projectId),
+	}
+	if drIdentifier != "" {
+		deleteOpts.DrIdentifier = optional.NewString(drIdentifier)
+	}
+	_, httpResp, err := c.AgentApi.AgentServiceForServerDelete(ctx, agentIdentifier, deleteOpts)
 
 	if err != nil {
 		return helpers.HandleApiError(err, d, httpResp)
 	}
 	return nil
+}
+
+// hasLiveSecondarySibling reports whether any agent in siblings is a live SECONDARY DR node.
+// Used to block deleting a live PRIMARY while a SECONDARY sibling still exists.
+func hasLiveSecondarySibling(siblings []nextgen.V1Agent) bool {
+	for _, sibling := range siblings {
+		if sibling.DisasterRecoveryNode != nil && sibling.DisasterRecoveryNode.Type_ != nil &&
+			*sibling.DisasterRecoveryNode.Type_ == nextgen.SECONDARY_V1DisasterRecoveryType {
+			return true
+		}
+	}
+	return false
+}
+
+// validateDisasterRecoveryDiff implements the CustomizeDiff rules for the disaster_recovery_identifier
+// and disaster_recovery_type fields. It reports whether either field must be forced to replacement,
+// and an error when a transition is disallowed at plan time.
+func validateDisasterRecoveryDiff(oldIdentifier, newIdentifier, oldType, newType string, hasId bool) (forceNewIdentifier, forceNewType bool, err error) {
+	if oldIdentifier != "" && newIdentifier != "" && oldIdentifier != newIdentifier {
+		forceNewIdentifier = true
+	}
+
+	// Keyed on the identifier alone: disaster_recovery_type's DiffSuppressFunc suppresses any change
+	// once it has a value, so on removal newType still reads back as the state value.
+	if oldIdentifier != "" && newIdentifier == "" {
+		forceNewIdentifier = true
+		forceNewType = true
+	}
+
+	if oldIdentifier == "" && oldType == "" && newIdentifier != "" && newType != "" {
+		if hasId && newType == "SECONDARY" {
+			err = fmt.Errorf("a regular agent can only be converted to a disaster recovery primary; converting an existing non-DR agent directly to 'SECONDARY' is not supported")
+		}
+	}
+
+	return forceNewIdentifier, forceNewType, err
 }
 
 func buildCreateUpdateAgentRequest(d *schema.ResourceData) *nextgen.V1Agent {
@@ -359,6 +527,16 @@ func buildCreateUpdateAgentRequest(d *schema.ResourceData) *nextgen.V1Agent {
 			v1Agent.Metadata = &v1MetaData
 		}
 	}
+	drIdentifier, hasDrIdentifier := d.GetOk("disaster_recovery_identifier")
+	drType, hasDrType := d.GetOk("disaster_recovery_type")
+	if hasDrIdentifier && hasDrType {
+		drTypeVal := nextgen.V1DisasterRecoveryType(drType.(string))
+		v1Agent.DisasterRecoveryNode = &nextgen.V1DisasterRecoveryNode{
+			Identifier: drIdentifier.(string),
+			Name:       drIdentifier.(string),
+			Type_:      &drTypeVal,
+		}
+	}
 	return &v1Agent
 }
 
@@ -383,6 +561,12 @@ func readAgent(d *schema.ResourceData, agent *nextgen.V1Agent) {
 	d.Set("project_id", agent.ProjectIdentifier)
 	d.Set("operator", agent.Operator)
 	d.Set("prefixed_identifier", agent.PrefixedIdentifier)
+	d.Set("uuid", agent.Uuid)
+	if agent.DisasterRecoveryNode != nil && agent.DisasterRecoveryNode.Type_ != nil {
+		d.Set("disaster_recovery_live_type", string(*agent.DisasterRecoveryNode.Type_))
+	} else {
+		d.Set("disaster_recovery_live_type", "")
+	}
 	metadata := []interface{}{}
 	metaDataMap := map[string]interface{}{}
 	metaDataMap["namespace"] = agent.Metadata.Namespace
@@ -401,4 +585,64 @@ func readAgent(d *schema.ResourceData, agent *nextgen.V1Agent) {
 	if gen, ok := d.Get("token_generation").(int); ok {
 		d.Set("token_generation", gen)
 	}
+}
+
+// resourceGitopsAgentImporter is a dedicated importer for this resource because
+// helpers.MultiLevelResourceImporter dispatches purely on path-segment count and cannot
+// disambiguate a DR node's import ID (which carries an extra ":<dr_identifier>" suffix)
+// from an ordinary org/project-scoped one.
+var resourceGitopsAgentImporter = &schema.ResourceImporter{
+	State: func(d *schema.ResourceData, meta interface{}) ([]*schema.ResourceData, error) {
+		id := d.Id()
+		rest := id
+		var drIdentifier string
+		if idx := strings.LastIndex(id, ":"); idx != -1 {
+			drIdentifier = id[idx+1:]
+			rest = id[:idx]
+			if drIdentifier == "" {
+				return nil, fmt.Errorf("invalid identifier: %s, disaster_recovery_identifier after ':' must not be empty, expected format: [org_id/[project_id/]]identifier[:disaster_recovery_identifier]", id)
+			}
+		}
+
+		parts := strings.Split(rest, "/")
+		switch len(parts) {
+		case 1:
+			d.SetId(parts[0])
+			d.Set("identifier", parts[0])
+		case 2:
+			d.SetId(parts[1])
+			d.Set("identifier", parts[1])
+			d.Set("org_id", parts[0])
+		case 3:
+			d.SetId(parts[2])
+			d.Set("identifier", parts[2])
+			d.Set("org_id", parts[0])
+			d.Set("project_id", parts[1])
+		default:
+			return nil, fmt.Errorf("invalid identifier: %s, expected format: [org_id/[project_id/]]identifier[:disaster_recovery_identifier]", id)
+		}
+
+		if drIdentifier == "" {
+			return []*schema.ResourceData{d}, nil
+		}
+		d.Set("disaster_recovery_identifier", drIdentifier)
+
+		// disaster_recovery_type has no config to source from during import, so it is populated
+		// here from the server's reported live role instead — the one exception to it otherwise
+		// only ever coming from user config.
+		c, ctx := meta.(*internal.Session).GetPlatformClientWithContext(context.Background())
+		ctx = context.WithValue(ctx, nextgen.ContextAccessToken, hh.EnvVars.BearerToken.Get())
+		resp, httpResp, err := c.AgentApi.AgentServiceForServerGet(ctx, d.Get("identifier").(string), c.AccountId, &nextgen.AgentsApiAgentServiceForServerGetOpts{
+			OrgIdentifier:     optional.NewString(d.Get("org_id").(string)),
+			ProjectIdentifier: optional.NewString(d.Get("project_id").(string)),
+			DrIdentifier:      optional.NewString(drIdentifier),
+		})
+		if err != nil {
+			return nil, fmt.Errorf("failed to fetch disaster recovery role for agent '%s': %w (http status: %v)", d.Get("identifier").(string), err, httpResp)
+		}
+		if resp.DisasterRecoveryNode != nil && resp.DisasterRecoveryNode.Type_ != nil {
+			d.Set("disaster_recovery_type", string(*resp.DisasterRecoveryNode.Type_))
+		}
+		return []*schema.ResourceData{d}, nil
+	},
 }
