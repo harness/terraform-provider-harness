@@ -6,7 +6,6 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/antihax/optional"
 	"github.com/harness/harness-go-sdk/harness/nextgen"
 	"github.com/harness/terraform-provider-harness/helpers"
 	"github.com/harness/terraform-provider-harness/internal"
@@ -27,7 +26,8 @@ func ResourceSSOOAuth() *schema.Resource {
 	resource := &schema.Resource{
 		Description: "Resource for managing the OAuth SSO configuration of a Harness account, " +
 			"i.e. the set of OAuth providers users are allowed to sign in with. " +
-			"Destroying this resource removes the OAuth mechanism from the account. " +
+			"Destroying this resource removes the OAuth mechanism from the account; it fails while " +
+			"the account's authentication mechanism is OAUTH, so switch the login mechanism first. " +
 			"Note: this resource only configures the allowed OAuth providers. Enabling OAuth " +
 			"as the account's login mechanism (equivalent to the OAuth toggle in the UI) is " +
 			"managed separately via the account authentication settings.",
@@ -101,9 +101,22 @@ func resourceSSOOAuthRead(ctx context.Context, d *schema.ResourceData, meta inte
 func resourceSSOOAuthCreateOrUpdate(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
 	c, ctx := meta.(*internal.Session).GetPlatformClientWithContext(ctx)
 
+	filter := d.Get("filter").(string)
+	if d.IsNewResource() {
+		if raw := d.GetRawConfig(); !raw.IsNull() && raw.GetAttr("filter").IsNull() {
+			settings, httpResp, err := c.AuthenticationSettingsApi.GetAuthenticationSettingsV2(ctx, c.AccountId)
+			if err != nil {
+				return helpers.HandleApiError(err, d, httpResp)
+			}
+			if oauth := findOAuthSettings(settings.Resource); oauth != nil {
+				filter = oauth.Filter
+			}
+		}
+	}
+
 	settings := nextgen.OAuthSettings{
 		SettingsType:     "OAUTH",
-		Filter:           d.Get("filter").(string),
+		Filter:           filter,
 		AllowedProviders: expandOAuthProviders(d.Get("allowed_providers").(*schema.Set)),
 	}
 
@@ -124,28 +137,6 @@ func resourceSSOOAuthCreateOrUpdate(ctx context.Context, d *schema.ResourceData,
 
 func resourceSSOOAuthDelete(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
 	c, ctx := meta.(*internal.Session).GetPlatformClientWithContext(ctx)
-
-	// UI parity: the backend rejects removing the OAuth mechanism while the
-	// account's authentication mechanism is still OAUTH, so the UI first
-	// switches the mechanism to USER_PASSWORD and only then deletes. Mirror
-	// that two-step flow here.
-	settings, httpResp, err := c.AuthenticationSettingsApi.GetAuthenticationSettingsV2(ctx, c.AccountId)
-	if err != nil {
-		return helpers.HandleApiError(err, d, httpResp)
-	}
-
-	if settings.Resource != nil && settings.Resource.AuthenticationMechanism == "OAUTH" {
-		mechResp, httpResp, err := c.AuthenticationSettingsApi.UpdateAuthMechanism(ctx, c.AccountId,
-			&nextgen.AuthenticationSettingsApiUpdateAuthMechanismOpts{
-				AuthenticationMechanism: optional.NewString("USER_PASSWORD"),
-			})
-		if err != nil {
-			return helpers.HandleApiError(err, d, httpResp)
-		}
-		if !mechResp.Resource {
-			return diag.Errorf("failed to switch the account authentication mechanism to USER_PASSWORD before removing OAuth")
-		}
-	}
 
 	resp, httpResp, err := c.AuthenticationSettingsApi.RemoveOauthMechanism(ctx, c.AccountId)
 	if err != nil {

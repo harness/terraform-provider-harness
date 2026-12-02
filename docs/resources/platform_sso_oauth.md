@@ -3,12 +3,12 @@
 page_title: "harness_platform_sso_oauth Resource - terraform-provider-harness"
 subcategory: "Next Gen"
 description: |-
-  Resource for managing the OAuth SSO configuration of a Harness account, i.e. the set of OAuth providers users are allowed to sign in with. Destroying this resource removes the OAuth mechanism from the account. Note: this resource only configures the allowed OAuth providers. Enabling OAuth as the account's login mechanism (equivalent to the OAuth toggle in the UI) is managed separately via the account authentication settings.
+  Resource for managing the OAuth SSO configuration of a Harness account, i.e. the set of OAuth providers users are allowed to sign in with. Destroying this resource removes the OAuth mechanism from the account; it fails while the account's authentication mechanism is OAUTH, so switch the login mechanism first. Note: this resource only configures the allowed OAuth providers. Enabling OAuth as the account's login mechanism (equivalent to the OAuth toggle in the UI) is managed separately via the account authentication settings.
 ---
 
 # harness_platform_sso_oauth (Resource)
 
-Resource for managing the OAuth SSO configuration of a Harness account, i.e. the set of OAuth providers users are allowed to sign in with. Destroying this resource removes the OAuth mechanism from the account. Note: this resource only configures the allowed OAuth providers. Enabling OAuth as the account's login mechanism (equivalent to the OAuth toggle in the UI) is managed separately via the account authentication settings.
+Resource for managing the OAuth SSO configuration of a Harness account, i.e. the set of OAuth providers users are allowed to sign in with. Destroying this resource removes the OAuth mechanism from the account; it fails while the account's authentication mechanism is OAUTH, so switch the login mechanism first. Note: this resource only configures the allowed OAuth providers. Enabling OAuth as the account's login mechanism (equivalent to the OAuth toggle in the UI) is managed separately via the account authentication settings.
 
 ## Example Usage
 

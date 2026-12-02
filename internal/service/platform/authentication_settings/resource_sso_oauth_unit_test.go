@@ -120,6 +120,10 @@ func (f *fakeSSOOAuthServer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			f.fail(w, f.removeStatus, message)
 			return
 		}
+		if f.mechanism == "OAUTH" {
+			f.fail(w, http.StatusBadRequest, "Oauth settings cannot be deleted as authentication mechanism is OAUTH.")
+			return
+		}
 		f.hasOAuth = false
 		f.oauthRemoved = true
 		f.boolResponse(w, f.removeResult, true)
@@ -267,45 +271,17 @@ func TestUnitSSOOAuthDelete(t *testing.T) {
 	assert.Equal(t, "", d.Id())
 }
 
-func TestUnitSSOOAuthDeleteSwitchesMechanismFirst(t *testing.T) {
+func TestUnitSSOOAuthDeleteRejectedWhileMechanismIsOAuth(t *testing.T) {
 	fake, session := newFakeSSOOAuthSession(t)
 	fake.mechanism = "OAUTH"
-
-	d := schema.TestResourceDataRaw(t, ResourceSSOOAuth().Schema, map[string]interface{}{})
-	d.SetId(testSSOOAuthAccount)
-	diags := resourceSSOOAuthDelete(context.Background(), d, session)
-	require.False(t, diags.HasError(), "%v", diags)
-
-	// The account mechanism is switched to USER_PASSWORD before removal.
-	require.Len(t, fake.mechanismReqs, 1)
-	assert.Equal(t, "USER_PASSWORD", fake.mechanismReqs[0])
-	assert.Equal(t, 1, fake.removeCalled)
-	assert.Equal(t, "", d.Id())
-}
-
-func TestUnitSSOOAuthDeleteMechanismSwitchError(t *testing.T) {
-	fake, session := newFakeSSOOAuthSession(t)
-	fake.mechanism = "OAUTH"
-	fake.failMechanism = http.StatusBadRequest
-
-	d := schema.TestResourceDataRaw(t, ResourceSSOOAuth().Schema, map[string]interface{}{})
-	d.SetId(testSSOOAuthAccount)
-	diags := resourceSSOOAuthDelete(context.Background(), d, session)
-	assert.True(t, diags.HasError())
-	assert.Equal(t, 0, fake.removeCalled)
-}
-
-func TestUnitSSOOAuthDeleteMechanismSwitchResultFalse(t *testing.T) {
-	fake, session := newFakeSSOOAuthSession(t)
-	fake.mechanism = "OAUTH"
-	fake.mechanismResult = boolPtrOAuth(false)
 
 	d := schema.TestResourceDataRaw(t, ResourceSSOOAuth().Schema, map[string]interface{}{})
 	d.SetId(testSSOOAuthAccount)
 	diags := resourceSSOOAuthDelete(context.Background(), d, session)
 	require.True(t, diags.HasError())
-	assert.Contains(t, diags[0].Summary, "USER_PASSWORD")
-	assert.Equal(t, 0, fake.removeCalled)
+	assert.Contains(t, diags[0].Summary, "authentication mechanism is OAUTH")
+	assert.Empty(t, fake.mechanismReqs)
+	assert.Equal(t, testSSOOAuthAccount, d.Id())
 }
 
 func TestUnitSSOOAuthDeleteAlreadyRemovedIsIdempotent(t *testing.T) {
@@ -339,17 +315,6 @@ func TestUnitSSOOAuthDeleteRemoveResultFalse(t *testing.T) {
 	diags := resourceSSOOAuthDelete(context.Background(), d, session)
 	require.True(t, diags.HasError())
 	assert.Contains(t, diags[0].Summary, "failed to remove the OAuth mechanism")
-}
-
-func TestUnitSSOOAuthDeleteGetError(t *testing.T) {
-	fake, session := newFakeSSOOAuthSession(t)
-	fake.failGet = http.StatusBadRequest
-
-	d := schema.TestResourceDataRaw(t, ResourceSSOOAuth().Schema, map[string]interface{}{})
-	d.SetId(testSSOOAuthAccount)
-	diags := resourceSSOOAuthDelete(context.Background(), d, session)
-	assert.True(t, diags.HasError())
-	assert.Equal(t, 0, fake.removeCalled)
 }
 
 func TestUnitSSOOAuthImport(t *testing.T) {
