@@ -77,11 +77,11 @@ Required:
 
 Optional:
 
-- `min_number_of_characters` (Number) Minimum number of characters required in a password.
-- `min_number_of_digits` (Number) Minimum number of digits required in a password.
-- `min_number_of_lowercase_characters` (Number) Minimum number of lowercase characters required in a password.
-- `min_number_of_special_characters` (Number) Minimum number of special characters required in a password.
-- `min_number_of_uppercase_characters` (Number) Minimum number of uppercase characters required in a password.
+- `min_number_of_characters` (Number) Minimum number of characters required in a password. Must be at least 1 when the policy is enabled (enforced by the API); 0 disables the length check.
+- `min_number_of_digits` (Number) Minimum number of digits required in a password. 0 disables the digit check.
+- `min_number_of_lowercase_characters` (Number) Minimum number of lowercase characters required in a password. 0 disables the lowercase check.
+- `min_number_of_special_characters` (Number) Minimum number of special characters required in a password. 0 disables the special character check.
+- `min_number_of_uppercase_characters` (Number) Minimum number of uppercase characters required in a password. 0 disables the uppercase check.
 
 
 <a id="nestedblock--user_lockout_policy"></a>

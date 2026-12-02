@@ -2,6 +2,7 @@ package authentication_settings
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/harness/harness-go-sdk/harness/nextgen"
 	"github.com/harness/terraform-provider-harness/helpers"
@@ -31,6 +32,7 @@ func ResourceLoginSettings() *schema.Resource {
 		UpdateContext: resourceLoginSettingsCreateOrUpdate,
 		DeleteContext: resourceLoginSettingsDelete,
 		Importer:      helpers.AccountLevelResourceImporter,
+		CustomizeDiff: validatePasswordStrengthPolicyEnabled,
 
 		Schema: map[string]*schema.Schema{
 			"password_strength_policy": {
@@ -47,27 +49,27 @@ func ResourceLoginSettings() *schema.Resource {
 							Required:    true,
 						},
 						"min_number_of_characters": {
-							Description: "Minimum number of characters required in a password.",
+							Description: "Minimum number of characters required in a password. Must be at least 1 when the policy is enabled (enforced by the API); 0 disables the length check.",
 							Type:        schema.TypeInt,
 							Optional:    true,
 						},
 						"min_number_of_uppercase_characters": {
-							Description: "Minimum number of uppercase characters required in a password.",
+							Description: "Minimum number of uppercase characters required in a password. 0 disables the uppercase check.",
 							Type:        schema.TypeInt,
 							Optional:    true,
 						},
 						"min_number_of_lowercase_characters": {
-							Description: "Minimum number of lowercase characters required in a password.",
+							Description: "Minimum number of lowercase characters required in a password. 0 disables the lowercase check.",
 							Type:        schema.TypeInt,
 							Optional:    true,
 						},
 						"min_number_of_special_characters": {
-							Description: "Minimum number of special characters required in a password.",
+							Description: "Minimum number of special characters required in a password. 0 disables the special character check.",
 							Type:        schema.TypeInt,
 							Optional:    true,
 						},
 						"min_number_of_digits": {
-							Description: "Minimum number of digits required in a password.",
+							Description: "Minimum number of digits required in a password. 0 disables the digit check.",
 							Type:        schema.TypeInt,
 							Optional:    true,
 						},
@@ -328,6 +330,18 @@ func readLoginSettings(d *schema.ResourceData, accountId string, settings *nextg
 	d.Set("password_expiration_policy", flattenPasswordExpirationPolicy(settings.PasswordExpirationPolicy))
 	d.Set("last_updated_by", flattenLastUpdatedBy(settings.LastUpdatedBy))
 	d.Set("last_updated_at", settings.LastUpdatedAt)
+}
+
+func validatePasswordStrengthPolicyEnabled(ctx context.Context, d *schema.ResourceDiff, meta interface{}) error {
+	policies, ok := d.Get("password_strength_policy").([]interface{})
+	if !ok || len(policies) == 0 || policies[0] == nil {
+		return nil
+	}
+	m := policies[0].(map[string]interface{})
+	if enabled, _ := m["enabled"].(bool); enabled && m["min_number_of_characters"].(int) <= 0 {
+		return fmt.Errorf("password_strength_policy.0.min_number_of_characters must be greater than 0 when the password strength policy is enabled")
+	}
+	return nil
 }
 
 func expandPasswordStrengthPolicy(input []interface{}) nextgen.PasswordStrengthPolicy {
