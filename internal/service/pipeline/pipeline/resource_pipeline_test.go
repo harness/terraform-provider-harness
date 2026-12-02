@@ -73,6 +73,7 @@ func TestAccResourcePipelineInline(t *testing.T) {
 				Check: resource.ComposeTestCheckFunc(
 					resource.TestCheckResourceAttr(resourceName, "id", id),
 					resource.TestCheckResourceAttr(resourceName, "name", name),
+					resource.TestCheckResourceAttr(resourceName, "ignore_runtime_input_defaults", "false"),
 				),
 			},
 			{
@@ -80,6 +81,7 @@ func TestAccResourcePipelineInline(t *testing.T) {
 				Check: resource.ComposeTestCheckFunc(
 					resource.TestCheckResourceAttr(resourceName, "id", id),
 					resource.TestCheckResourceAttr(resourceName, "name", updatedName),
+					resource.TestCheckResourceAttr(resourceName, "ignore_runtime_input_defaults", "false"),
 				),
 			},
 			{
