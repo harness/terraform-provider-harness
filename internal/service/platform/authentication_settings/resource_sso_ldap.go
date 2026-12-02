@@ -219,10 +219,12 @@ func ldapUserSettingsSchema() *schema.Schema {
 
 func ldapGroupSettingsSchema() *schema.Schema {
 	return &schema.Schema{
-		Description: "LDAP group query settings.",
-		Type:        schema.TypeList,
-		Optional:    true,
-		MaxItems:    1,
+		Description: "LDAP group query settings. When omitted, an empty group query list is sent, " +
+			"matching the direct API behavior for accounts without group synchronization (the API " +
+			"accepts \"no group query\" only as an empty list).",
+		Type:     schema.TypeList,
+		Optional: true,
+		MaxItems: 1,
 		Elem: &schema.Resource{
 			Schema: map[string]*schema.Schema{
 				"base_dn": {
@@ -416,7 +418,7 @@ func expandLdapUserSettings(list []interface{}) []ldap.LdapUserSettingsDTO {
 
 func expandLdapGroupSettings(list []interface{}) []ldap.LdapGroupSettingsDTO {
 	if len(list) == 0 || list[0] == nil {
-		return nil
+		return []ldap.LdapGroupSettingsDTO{}
 	}
 	m := list[0].(map[string]interface{})
 	return []ldap.LdapGroupSettingsDTO{

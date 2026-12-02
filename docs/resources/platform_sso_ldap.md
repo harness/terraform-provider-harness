@@ -76,7 +76,7 @@ resource "harness_platform_sso_ldap" "example" {
 
 - `cron_expression` (String) Cron expression for periodic synchronization of user groups from the LDAP directory.
 - `disabled` (Boolean) Whether the LDAP SSO configuration is disabled. LDAP sync and LDAP login do not run while disabled.
-- `group_settings` (Block List, Max: 1) LDAP group query settings. (see [below for nested schema](#nestedblock--group_settings))
+- `group_settings` (Block List, Max: 1) LDAP group query settings. When omitted, an empty group query list is sent, matching the direct API behavior for accounts without group synchronization (the API accepts "no group query" only as an empty list). (see [below for nested schema](#nestedblock--group_settings))
 - `identifier` (String) Identifier of the LDAP SSO configuration. Immutable once created. When not set, it is derived from `name` (leading/trailing whitespace trimmed, spaces replaced with underscores) — the same convention the Harness backend uses when migrating legacy LDAP configurations to the NextGen store. If `name` contains special characters (anything other than letters, digits, spaces and underscores), set `identifier` explicitly to control the stored value.
 - `url` (String) URL of the LDAP server (e.g. `ldaps://ldap.example.com:636`). Stored as-is; the server does not derive it.
 

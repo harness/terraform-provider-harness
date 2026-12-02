@@ -279,6 +279,20 @@ func TestUnitSSOLDAPCreateWithExplicitIdentifier(t *testing.T) {
 	assert.Equal(t, "custom-ldap", d.Get("identifier"))
 }
 
+func TestUnitSSOLDAPBuildDTOWithoutGroupSettingsSendsEmptyList(t *testing.T) {
+	_, session := newFakeSSOLDAPSession(t)
+
+	raw := fullSSOLDAPRaw()
+	delete(raw, "group_settings")
+	d := schema.TestResourceDataRaw(t, ResourceSSOLDAP().Schema, raw)
+	sent := buildLdapSettingsDTO(d, session)
+
+	// The API accepts "no group query" only as an empty list, so the DTO must
+	// carry a non-nil empty slice rather than nil.
+	assert.NotNil(t, sent.LdapGroupSettings)
+	assert.Empty(t, sent.LdapGroupSettings)
+}
+
 func TestUnitSSOLDAPCreateApiError(t *testing.T) {
 	fake, session := newFakeSSOLDAPSession(t)
 	fake.failCreate = http.StatusBadRequest
@@ -498,8 +512,12 @@ func TestUnitLdapSettingsIdentifierFallback(t *testing.T) {
 func TestUnitExpandLdapSettingsNil(t *testing.T) {
 	assert.Nil(t, expandLdapConnectionSettings(nil))
 	assert.Nil(t, expandLdapConnectionSettings([]interface{}{nil}))
-	assert.Nil(t, expandLdapGroupSettings(nil))
-	assert.Nil(t, expandLdapGroupSettings([]interface{}{nil}))
+	// An absent block expands to an empty (non-nil) slice: the API accepts
+	// "no group query" only as an empty list.
+	assert.NotNil(t, expandLdapGroupSettings(nil))
+	assert.Empty(t, expandLdapGroupSettings(nil))
+	assert.NotNil(t, expandLdapGroupSettings([]interface{}{nil}))
+	assert.Empty(t, expandLdapGroupSettings([]interface{}{nil}))
 	assert.Empty(t, expandLdapUserSettings(nil))
 	assert.Empty(t, expandLdapUserSettings([]interface{}{nil}))
 }
