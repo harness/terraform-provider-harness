@@ -81,15 +81,19 @@ func ResourceSSOSAML() *schema.Resource {
 				Computed:    true,
 			},
 			"logout_url": {
-				Description: "Logout URL of the SAML identity provider.",
-				Type:        schema.TypeString,
-				Optional:    true,
+				Description: "Logout URL of the SAML identity provider. When omitted, the value " +
+					"stored in Harness is kept.",
+				Type:     schema.TypeString,
+				Optional: true,
+				Computed: true,
 			},
 			"group_membership_attr": {
 				Description: "Attribute in the SAML assertion containing the user's group memberships. " +
-					"Setting this enables group-based authorization.",
+					"Setting this enables group-based authorization. When omitted, the value stored " +
+					"in Harness is kept.",
 				Type:     schema.TypeString,
 				Optional: true,
+				Computed: true,
 			},
 			"authorization_enabled": {
 				Description: "Whether group-based authorization is enabled. Derived by Harness from the " +
@@ -98,10 +102,12 @@ func ResourceSSOSAML() *schema.Resource {
 				Computed: true,
 			},
 			"authentication_enabled": {
-				Description: "Whether login via this SAML configuration is enabled.",
-				Type:        schema.TypeBool,
-				Optional:    true,
-				Default:     true,
+				Description: "Whether login via this SAML configuration is enabled. Defaults to " +
+					"`true` when creating a configuration; when omitted on update, the value stored " +
+					"in Harness is kept.",
+				Type:     schema.TypeBool,
+				Optional: true,
+				Computed: true,
 			},
 			"saml_provider_type": {
 				Description: "SAML provider type. Valid values: `AZURE`, `OKTA`, `ONELOGIN`, `OTHER` " +
@@ -133,20 +139,26 @@ func ResourceSSOSAML() *schema.Resource {
 				RequiredWith: []string{"client_id"},
 			},
 			"jit_enabled": {
-				Description: "Whether Just in time user provisioning is enabled.",
-				Type:        schema.TypeBool,
-				Optional:    true,
-				Default:     false,
+				Description: "Whether Just in time user provisioning is enabled. Defaults to " +
+					"`false` when creating a configuration; when omitted on update, the value stored " +
+					"in Harness is kept.",
+				Type:     schema.TypeBool,
+				Optional: true,
+				Computed: true,
 			},
 			"jit_validation_key": {
-				Description: "Optional key to match in the SAML assertion for Just in time user provisioning.",
-				Type:        schema.TypeString,
-				Optional:    true,
+				Description: "Optional key to match in the SAML assertion for Just in time user " +
+					"provisioning. When omitted, the value stored in Harness is kept.",
+				Type:     schema.TypeString,
+				Optional: true,
+				Computed: true,
 			},
 			"jit_validation_value": {
-				Description: "Optional value to match in the SAML assertion for Just in time user provisioning.",
-				Type:        schema.TypeString,
-				Optional:    true,
+				Description: "Optional value to match in the SAML assertion for Just in time user " +
+					"provisioning. When omitted, the value stored in Harness is kept.",
+				Type:     schema.TypeString,
+				Optional: true,
+				Computed: true,
 			},
 		},
 	}
@@ -202,6 +214,9 @@ func resourceSSOSAMLCreate(ctx context.Context, d *schema.ResourceData, meta int
 	// desired value. This mirrors the UI, which also enables login via a separate
 	// call after uploading a SAML configuration.
 	desiredAuthenticationEnabled := d.Get("authentication_enabled").(bool)
+	if raw := d.GetRawConfig(); !raw.IsNull() && raw.GetAttr("authentication_enabled").IsNull() {
+		desiredAuthenticationEnabled = true
+	}
 	if diags := resourceSSOSAMLRead(ctx, d, meta); diags != nil {
 		return diags
 	}

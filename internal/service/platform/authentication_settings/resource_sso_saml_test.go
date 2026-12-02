@@ -64,7 +64,7 @@ func TestAccResourceSSOSAML(t *testing.T) {
 //   - Azure client_id/client_secret set and rotated, and the post-import update
 //     path that sends the client secret mask to preserve the stored secret;
 //   - group_membership_attr driving the derived authorization_enabled flag;
-//   - Just-in-time provisioning fields set and cleared;
+//   - Just-in-time provisioning fields set, changed, and preserved when omitted;
 //   - authentication_enabled toggled off through the dedicated endpoint.
 func TestAccResourceSSOSAMLFields(t *testing.T) {
 	resourceName := "harness_platform_sso_saml.test"
@@ -105,20 +105,21 @@ func TestAccResourceSSOSAMLFields(t *testing.T) {
 				),
 			},
 			{
-				// Removing the optional fields clears them on the backend, mirroring
-				// the API and the UI: entity_identifier reverts to the Harness default
-				// (empty), authorization_enabled is derived off without a group
-				// attribute, and the JIT matching fields are cleared.
-				Config: testAccSSOSAMLOptionalsCleared(),
+				// Omitting the optional fields keeps the values stored in Harness,
+				// mirroring the UI (whose edit form is pre-populated with the stored
+				// values): entity_identifier still reverts to the Harness default
+				// (empty), but logout_url, group_membership_attr and the JIT fields
+				// are preserved from the previous step.
+				Config: testAccSSOSAMLOptionalsOmitted(),
 				Check: resource.ComposeTestCheckFunc(
 					resource.TestCheckResourceAttr(resourceName, "entity_identifier", ""),
-					resource.TestCheckResourceAttr(resourceName, "logout_url", ""),
-					resource.TestCheckResourceAttr(resourceName, "group_membership_attr", ""),
-					resource.TestCheckResourceAttr(resourceName, "authorization_enabled", "false"),
-					resource.TestCheckResourceAttr(resourceName, "jit_enabled", "false"),
-					resource.TestCheckResourceAttr(resourceName, "jit_validation_key", ""),
-					resource.TestCheckResourceAttr(resourceName, "jit_validation_value", ""),
-					// Client credentials are untouched by clearing the other fields.
+					resource.TestCheckResourceAttr(resourceName, "logout_url", "https://idp-tf-acc-test.example.com/logout"),
+					resource.TestCheckResourceAttr(resourceName, "group_membership_attr", "groups"),
+					resource.TestCheckResourceAttr(resourceName, "authorization_enabled", "true"),
+					resource.TestCheckResourceAttr(resourceName, "jit_enabled", "true"),
+					resource.TestCheckResourceAttr(resourceName, "jit_validation_key", "team"),
+					resource.TestCheckResourceAttr(resourceName, "jit_validation_value", "platform"),
+					// Client credentials are untouched by omitting the other fields.
 					resource.TestCheckResourceAttr(resourceName, "client_id", "tf-azure-client-id-2"),
 					resource.TestCheckResourceAttr(resourceName, "client_secret", "tf-azure-client-secret-2"),
 				),
@@ -192,7 +193,7 @@ func testAccSSOSAMLAllFieldsRotated() string {
 	`
 }
 
-func testAccSSOSAMLOptionalsCleared() string {
+func testAccSSOSAMLOptionalsOmitted() string {
 	return `
 		resource "harness_platform_sso_saml" "test" {
 			display_name           = "TF SAML Fields"

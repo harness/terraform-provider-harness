@@ -55,16 +55,16 @@ resource "harness_platform_sso_saml" "example_with_groups" {
 
 ### Optional
 
-- `authentication_enabled` (Boolean) Whether login via this SAML configuration is enabled.
+- `authentication_enabled` (Boolean) Whether login via this SAML configuration is enabled. Defaults to `true` when creating a configuration; when omitted on update, the value stored in Harness is kept.
 - `client_id` (String) Optional clientId for Azure SSO. Must be set together with `client_secret`. On update, when only the clientId is known (e.g. after import), the stored client secret is preserved, mirroring the Harness UI behavior.
 - `client_secret` (String, Sensitive) Optional client secret value of the Azure AD app registration used for Azure SSO group resolution. This is the raw secret value, not a reference to a Harness secret; Harness stores it encrypted in the account's default secret manager. Must be set together with `client_id`. Not returned by the read API; the configured value is kept in state. After import, leave this unset to keep the secret stored in Harness.
 - `entity_identifier` (String) Entity identifier of the SAML service provider. When not set, Harness uses its default service provider entity identifier. As with the API and the UI, removing it from the configuration clears it, reverting to the Harness default.
 - `friendly_saml_name` (String) Friendly name of the app on the SAML SSO provider end in Harness.
-- `group_membership_attr` (String) Attribute in the SAML assertion containing the user's group memberships. Setting this enables group-based authorization.
-- `jit_enabled` (Boolean) Whether Just in time user provisioning is enabled.
-- `jit_validation_key` (String) Optional key to match in the SAML assertion for Just in time user provisioning.
-- `jit_validation_value` (String) Optional value to match in the SAML assertion for Just in time user provisioning.
-- `logout_url` (String) Logout URL of the SAML identity provider.
+- `group_membership_attr` (String) Attribute in the SAML assertion containing the user's group memberships. Setting this enables group-based authorization. When omitted, the value stored in Harness is kept.
+- `jit_enabled` (Boolean) Whether Just in time user provisioning is enabled. Defaults to `false` when creating a configuration; when omitted on update, the value stored in Harness is kept.
+- `jit_validation_key` (String) Optional key to match in the SAML assertion for Just in time user provisioning. When omitted, the value stored in Harness is kept.
+- `jit_validation_value` (String) Optional value to match in the SAML assertion for Just in time user provisioning. When omitted, the value stored in Harness is kept.
+- `logout_url` (String) Logout URL of the SAML identity provider. When omitted, the value stored in Harness is kept.
 - `metadata_xml` (String, Sensitive) SAML IdP metadata XML. Required when creating a SAML SSO configuration. When set, it is re-sent on every update; when unset (e.g. after import), updates keep the metadata already stored in Harness, mirroring the direct API behavior. Not returned by the read API; the configured value is kept in state.
 - `saml_provider_type` (String) SAML provider type. Valid values: `AZURE`, `OKTA`, `ONELOGIN`, `OTHER` (case-insensitive). Defaults to `OTHER` when not set.
 
