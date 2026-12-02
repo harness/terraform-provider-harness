@@ -47,12 +47,12 @@ func TestAccResourceSSOOAuth(t *testing.T) {
 	})
 }
 
-// TestAccResourceSSOOAuthDestroyWithMechanismOAuth mirrors the UI disable flow:
-// the account's authentication mechanism is switched to OAUTH (as the UI toggle
-// does) after the providers are configured, and the resource is then destroyed.
-// The backend rejects removing the OAuth mechanism while it is the active
-// mechanism, so destroy must first switch the mechanism back to USER_PASSWORD —
-// exactly like the UI. The framework destroy after the last step exercises this.
+// TestAccResourceSSOOAuthDestroyWithMechanismOAuth verifies the backend-parity
+// destroy guard: with the account's authentication mechanism switched to OAUTH
+// out of band (as the UI toggle does), destroying the resource is rejected with
+// the backend's "authentication mechanism is OAUTH" error. The mechanism is
+// then restored to USER_PASSWORD so the framework destroy succeeds and the
+// shared account is left clean.
 func TestAccResourceSSOOAuthDestroyWithMechanismOAuth(t *testing.T) {
 	resourceName := "harness_platform_sso_oauth.test"
 
@@ -68,6 +68,22 @@ func TestAccResourceSSOOAuthDestroyWithMechanismOAuth(t *testing.T) {
 					// Simulate the UI toggle: enable OAuth as the account's
 					// authentication mechanism out of band.
 					testAccSSOOAuthSetAuthMechanism("OAUTH"),
+				),
+			},
+			{
+				// Destroy is rejected while OAuth is the active mechanism.
+				Destroy:     true,
+				Config:      testAccSSOOAuth(`["GOOGLE"]`),
+				ExpectError: regexp.MustCompile(`authentication mechanism is OAUTH`),
+			},
+			{
+				// Restore the login mechanism out of band; the framework destroy
+				// after this step then succeeds and CheckDestroy verifies the
+				// account is clean.
+				Config: testAccSSOOAuth(`["GOOGLE"]`),
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr(resourceName, "allowed_providers.#", "1"),
+					testAccSSOOAuthSetAuthMechanism("USER_PASSWORD"),
 				),
 			},
 		},
@@ -110,9 +126,9 @@ func testAccSSOOAuthSetAuthMechanism(mechanism string) resource.TestCheckFunc {
 	}
 }
 
-// testAccSSOOAuthDestroyWithMechanismCheck verifies the full UI-parity destroy
-// outcome: no OAUTH entry remains and the account authentication mechanism was
-// switched back to USER_PASSWORD.
+// testAccSSOOAuthDestroyWithMechanismCheck verifies the destroy outcome of the
+// mechanism test: no OAUTH entry remains and the account authentication
+// mechanism is USER_PASSWORD (restored out of band by the test's last step).
 func testAccSSOOAuthDestroyWithMechanismCheck(resourceName string) resource.TestCheckFunc {
 	return func(state *terraform.State) error {
 		if err := testAccSSOOAuthDestroy(resourceName)(state); err != nil {
