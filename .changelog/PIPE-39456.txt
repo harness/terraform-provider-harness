@@ -1,0 +1,7 @@
+```release-note:bug
+resource/harness_platform_pipeline: validate `identifier`, `name`, and `description` against their `pipeline` YAML counterparts during `terraform plan`. Mismatches and invalid YAML now fail early with actionable errors; empty descriptions retain their existing behavior and YAML is not rewritten.
+```
+
+```release-note:bug
+resource/harness_platform_pipeline: initialize `ignore_runtime_input_defaults` to `false` during import so imported state matches the schema default and passes import verification.
+```

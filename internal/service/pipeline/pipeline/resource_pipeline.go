@@ -2,6 +2,7 @@ package pipeline
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 
 	"github.com/antihax/optional"
@@ -10,6 +11,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-sdk/v2/diag"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/validation"
+	"gopkg.in/yaml.v3"
 
 	"github.com/harness/terraform-provider-harness/helpers"
 	"github.com/harness/terraform-provider-harness/internal"
@@ -23,7 +25,10 @@ func ResourcePipeline() *schema.Resource {
 		UpdateContext: resourcePipelineCreateOrUpdate,
 		DeleteContext: resourcePipelineDelete,
 		CreateContext: resourcePipelineCreateOrUpdate,
-		Importer:      helpers.ProjectResourceImporter,
+		Importer: &schema.ResourceImporter{
+			State: resourcePipelineImport,
+		},
+		CustomizeDiff: validatePipelineFieldsMatchYaml,
 
 		Schema: map[string]*schema.Schema{
 			"yaml": {
@@ -201,6 +206,56 @@ func ResourcePipeline() *schema.Resource {
 	helpers.SetProjectLevelResourceSchema(resource.Schema)
 	resource.Schema["tags"].Description = resource.Schema["tags"].Description + " These should match the tag value passed in the YAML; if this parameter is null or not passed, the tags specified in YAML should also be null."
 	return resource
+}
+
+func validatePipelineFieldsMatchYaml(_ context.Context, d *schema.ResourceDiff, _ interface{}) error {
+	yamlString := d.Get("yaml").(string)
+	if yamlString == "" {
+		return nil
+	}
+
+	var yamlDocument map[string]any
+	if err := yaml.Unmarshal([]byte(yamlString), &yamlDocument); err != nil {
+		return fmt.Errorf("failed to parse YAML: %w", err)
+	}
+	// Unified pipeline YAML has a top-level version instead of a legacy pipeline root.
+	if version, ok := yamlDocument["version"]; ok && fmt.Sprint(version) == "1" {
+		return nil
+	}
+
+	yamlFields, err := helpers.ExtractYamlResourceFields(yamlString, "pipeline")
+	if err != nil {
+		return err
+	}
+
+	fields := []struct {
+		name      string
+		yamlValue string
+	}{
+		{name: "identifier", yamlValue: yamlFields.Identifier},
+		{name: "name", yamlValue: yamlFields.Name},
+		{name: "description", yamlValue: yamlFields.Description},
+	}
+	for _, field := range fields {
+		schemaValue := d.Get(field.name).(string)
+		if schemaValue != "" && field.yamlValue != "" && schemaValue != field.yamlValue {
+			return fmt.Errorf("%s in schema (%q) does not match pipeline.%s in YAML (%q); update %s or pipeline.%s so they match",
+				field.name, schemaValue, field.name, field.yamlValue, field.name, field.name)
+		}
+	}
+
+	return nil
+}
+
+func resourcePipelineImport(d *schema.ResourceData, meta interface{}) ([]*schema.ResourceData, error) {
+	imported, err := helpers.ProjectResourceImporter.State(d, meta)
+	if err != nil {
+		return nil, err
+	}
+	if err := d.Set(ignoreRuntimeInputDefaultsAttr, false); err != nil {
+		return nil, err
+	}
+	return imported, nil
 }
 
 func resourcePipelineRead(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
