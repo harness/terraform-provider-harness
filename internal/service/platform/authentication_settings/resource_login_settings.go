@@ -337,6 +337,9 @@ func validatePasswordStrengthPolicyEnabled(ctx context.Context, d *schema.Resour
 	if !ok || len(policies) == 0 || policies[0] == nil {
 		return nil
 	}
+	if !d.NewValueKnown("password_strength_policy.0.min_number_of_characters") {
+		return nil
+	}
 	m := policies[0].(map[string]interface{})
 	if enabled, _ := m["enabled"].(bool); enabled && m["min_number_of_characters"].(int) <= 0 {
 		return fmt.Errorf("password_strength_policy.0.min_number_of_characters must be greater than 0 when the password strength policy is enabled")
