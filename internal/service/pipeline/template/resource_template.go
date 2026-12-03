@@ -310,6 +310,7 @@ func resourceTemplateCreateOrUpdate(ctx context.Context, d *schema.ResourceData,
 	var connector_ref optional.String
 	var resp nextgen.TemplateResponse
 	var httpResp *http.Response
+	var gitDetailsToUpdate *nextgen.GitUpdateDetails1
 	id := d.Id()
 	org_id := d.Get("org_id").(string)
 	project_id := d.Get("project_id").(string)
@@ -442,6 +443,10 @@ func resourceTemplateCreateOrUpdate(ctx context.Context, d *schema.ResourceData,
 			}
 		}
 
+		if template.GitDetails != nil && template.GitDetails.StoreType == "REMOTE" && d.HasChange("git_details.0.connector_ref") {
+			gitDetailsToUpdate = template.GitDetails
+		}
+
 		if is_stable == true {
 			if project_id != "" {
 				_, httpResp, err = c.ProjectTemplateApi.UpdateTemplateStableProject(ctx, org_id, project_id, id, version, &nextgen.ProjectTemplateApiUpdateTemplateStableProjectOpts{
@@ -474,6 +479,13 @@ func resourceTemplateCreateOrUpdate(ctx context.Context, d *schema.ResourceData,
 		return diag.Errorf("template operation failed: template ID is empty, check for OPA policy denials. " +
 			"Run with TF_LOG=DEBUG to see the governance_metadata in the API response, " +
 			"or view deny details in the Harness UI under Governance > Policy Evaluations.")
+	}
+
+	if gitDetailsToUpdate != nil {
+		if diags := updateTemplateGitMetadata(ctx, c, d, gitDetailsToUpdate); diags.HasError() {
+			d.Partial(true)
+			return diags
+		}
 	}
 
 	var respGet nextgen.TemplateWithInputsResponse
@@ -519,6 +531,41 @@ func resourceTemplateCreateOrUpdate(ctx context.Context, d *schema.ResourceData,
 	}
 
 	readTemplate(d, respGet, comments, store_type, base_branch, commit_message, connector_ref)
+
+	return nil
+}
+
+func updateTemplateGitMetadata(ctx context.Context, c *nextgen.APIClient, d *schema.ResourceData, gitDetails *nextgen.GitUpdateDetails1) diag.Diagnostics {
+	requestBody := []nextgen.TemplateUpdateGitMetadataRequest{{
+		Version: d.Get("version").(string),
+		GitDetails: &nextgen.GitDetailsMetadata{
+			FilePath:     gitDetails.FilePath,
+			RepoName:     gitDetails.RepoName,
+			ConnectorRef: gitDetails.ConnectorRef,
+		},
+	}}
+
+	var httpResp *http.Response
+	var err error
+	if projectID := d.Get("project_id").(string); projectID != "" {
+		_, httpResp, err = c.ProjectTemplateApi.UpdateGitMetadataDetailsProject(ctx, d.Id(), d.Get("org_id").(string), projectID, &nextgen.ProjectTemplateApiUpdateGitMetadataDetailsProjectOpts{
+			Body:           optional.NewInterface(requestBody),
+			HarnessAccount: optional.NewString(c.AccountId),
+		})
+	} else if orgID := d.Get("org_id").(string); orgID != "" {
+		_, httpResp, err = c.OrgTemplateApi.UpdateGitMetadataDetailsOrg(ctx, d.Id(), orgID, &nextgen.OrgTemplateApiUpdateGitMetadataDetailsOrgOpts{
+			Body:           optional.NewInterface(requestBody),
+			HarnessAccount: optional.NewString(c.AccountId),
+		})
+	} else {
+		_, httpResp, err = c.AccountTemplateApi.UpdateGitMetadataDetails(ctx, d.Id(), &nextgen.AccountTemplateApiUpdateGitMetadataDetailsOpts{
+			Body:           optional.NewInterface(requestBody),
+			HarnessAccount: optional.NewString(c.AccountId),
+		})
+	}
+	if err != nil {
+		return helpers.HandleApiError(err, d, httpResp)
+	}
 
 	return nil
 }
