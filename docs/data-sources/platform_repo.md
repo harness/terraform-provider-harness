@@ -55,6 +55,7 @@ Optional:
 
 - `host` (String) The host URL for the import source.
 - `password` (String, Sensitive) The password for authentication when importing.
+- `pipelines` (String) Pipeline conversion behavior when importing. Valid values are `convert` and `ignore`. If omitted, the Harness API default is used.
 - `repo` (String) The full identifier of the repository on the SCM provider's platform.
 - `type` (String) The type of SCM provider (github, gitlab, bitbucket, stash, gitea, gogs) when importing.
 - `username` (String) The username for authentication when importing.

@@ -5,7 +5,8 @@ resource "harness_platform_repo" "test" {
   default_branch = "main"
   description    = "test_description_123"
   source {
-    repo = "octocat/hello-worId"
-    type = "github"
+    repo      = "octocat/hello-worId"
+    type      = "github"
+    pipelines = "ignore"
   }
 }

@@ -12,6 +12,7 @@ import (
 	"github.com/harness/terraform-provider-harness/internal"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/diag"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
+	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/validation"
 )
 
 func ResourceRepo() *schema.Resource {
@@ -185,6 +186,10 @@ func buildRepoImportBody(d *schema.ResourceData) *code.ReposImportBody {
 			Username: source["username"].(string),
 		}
 		importBody.ProviderRepo = source["repo"].(string)
+		pipelines := code.ImporterPipelineOption(source["pipelines"].(string))
+		if pipelines != "" {
+			importBody.Pipelines = &pipelines
+		}
 	}
 
 	return importBody
@@ -360,6 +365,12 @@ func createSchema() map[string]*schema.Schema {
 						Description: "The full identifier of the repository on the SCM provider's platform.",
 						Type:        schema.TypeString,
 						Optional:    true,
+					},
+					"pipelines": {
+						Description:  "Pipeline conversion behavior when importing. Valid values are `convert` and `ignore`. If omitted, the Harness API default is used.",
+						Type:         schema.TypeString,
+						Optional:     true,
+						ValidateFunc: validation.StringInSlice([]string{string(code.CONVERT_ImporterPipelineOption), string(code.IGNORE_ImporterPipelineOption)}, false),
 					},
 				},
 			},
