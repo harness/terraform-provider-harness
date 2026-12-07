@@ -19,9 +19,14 @@ import (
 	openapi_client_nextgen "github.com/harness/harness-openapi-go-client/nextgen"
 )
 
+// ImportStrategyAutoImportIfExists tells the provider to query the Harness API
+// and adopt an existing resource instead of failing when it is not in state.
+const ImportStrategyAutoImportIfExists = "auto_import_if_exists"
+
 type Session struct {
 	AccountId      string
 	Endpoint       string
+	ImportStrategy string
 	CDClient       *cd.ApiClient
 	PLClient       *nextgen.APIClient
 	DBOpsClient    *dbops.APIClient

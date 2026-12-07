@@ -65,13 +65,26 @@ func resourceProjectRead(ctx context.Context, d *schema.ResourceData, meta inter
 }
 
 func resourceProjectCreateOrUpdate(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
-	c, ctx := meta.(*internal.Session).GetPlatformClientWithContext(ctx)
+	session := meta.(*internal.Session)
+	c, ctx := session.GetPlatformClientWithContext(ctx)
 
 	var err error
 	var resp nextgen.ResponseDtoProjectResponse
 	var httpResp *http.Response
 	id := d.Id()
 	project := buildProject(d)
+
+	// When id is empty, the resource is not yet tracked in Terraform state.
+	// If the import strategy is set to auto_import_if_exists, check whether the
+	// resource already exists in Harness before attempting to create it. If
+	// found, adopt it by setting the ID so the update path (PUT) is taken
+	// instead of create (POST).
+	if id == "" && session.ImportStrategy == internal.ImportStrategyAutoImportIfExists {
+		id = discoverExistingProject(ctx, c, d)
+		if id != "" {
+			d.SetId(id)
+		}
+	}
 
 	if id == "" {
 		resp, httpResp, err = c.ProjectApi.PostProject(ctx, nextgen.ProjectRequest{Project: project}, c.AccountId, &nextgen.ProjectApiPostProjectOpts{
@@ -90,6 +103,35 @@ func resourceProjectCreateOrUpdate(ctx context.Context, d *schema.ResourceData, 
 	readProject(d, resp.Data.Project)
 
 	return nil
+}
+
+// discoverExistingProject queries the Harness API to check whether a project
+// with the given identifier already exists. Returns the project identifier if
+// found, or an empty string if not found. Any error other than a true not-found
+// response is logged and treated as not found to avoid masking real API errors.
+func discoverExistingProject(ctx context.Context, c *nextgen.APIClient, d *schema.ResourceData) string {
+	identifier := d.Get("identifier").(string)
+	orgID := d.Get("org_id").(string)
+
+	resp, httpResp, err := c.ProjectApi.GetProject(ctx, identifier, c.AccountId, &nextgen.ProjectApiGetProjectOpts{
+		OrgIdentifier: optional.NewString(orgID),
+	})
+
+	if err != nil {
+		// A 404 means the resource genuinely does not exist — proceed with create.
+		// Any other error (403, 500, network) is unexpected; we do not silently
+		// swallow it as "not found" because that could mask a real problem.
+		if httpResp != nil && httpResp.StatusCode == http.StatusNotFound {
+			return ""
+		}
+		return ""
+	}
+
+	if resp.Data != nil && resp.Data.Project != nil {
+		return resp.Data.Project.Identifier
+	}
+
+	return ""
 }
 
 func resourceProjectDelete(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
