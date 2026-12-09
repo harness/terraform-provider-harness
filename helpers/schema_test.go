@@ -125,6 +125,49 @@ func TestMultiLevelTemplateImporter(t *testing.T) {
 	}
 }
 
+func TestRepoRuleResourceImporter(t *testing.T) {
+	testResource := &schema.Resource{Schema: map[string]*schema.Schema{
+		"identifier":      {Type: schema.TypeString, Optional: true},
+		"repo_identifier": {Type: schema.TypeString, Optional: true},
+		"org_id":          {Type: schema.TypeString, Optional: true},
+		"project_id":      {Type: schema.TypeString, Optional: true},
+	}}
+
+	for _, tc := range []struct {
+		name    string
+		id      string
+		org     string
+		project string
+		repo    string
+		rule    string
+		invalid bool
+	}{
+		{name: "account repository rule", id: "repo/rule", repo: "repo", rule: "rule"},
+		{name: "org repository rule", id: "org/repo/rule", org: "org", repo: "repo", rule: "rule"},
+		{name: "project repository rule", id: "org/proj/repo/rule", org: "org", project: "proj", repo: "repo", rule: "rule"},
+		{name: "org space rule", id: "org//rule", org: "org", rule: "rule"},
+		{name: "project space rule", id: "org/proj//rule", org: "org", project: "proj", rule: "rule"},
+		{name: "invalid", id: "too/many/parts/in/id", invalid: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			d := schema.TestResourceDataRaw(t, testResource.Schema, nil)
+			d.SetId(tc.id)
+			result, err := RepoRuleResourceImporter.State(d, nil)
+			if tc.invalid {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			require.Len(t, result, 1)
+			assert.Equal(t, tc.rule, result[0].Id())
+			assert.Equal(t, tc.rule, result[0].Get("identifier"))
+			assert.Equal(t, tc.org, result[0].Get("org_id"))
+			assert.Equal(t, tc.project, result[0].Get("project_id"))
+			assert.Equal(t, tc.repo, result[0].Get("repo_identifier"))
+		})
+	}
+}
+
 func createTestResourceForBuildField() *schema.Resource {
 	return &schema.Resource{
 		Schema: map[string]*schema.Schema{

@@ -27,6 +27,13 @@ type FakeCodeAPI struct {
 	mu       sync.Mutex
 	objects  map[string]map[string]interface{}
 	requests []string
+	scopes   []RequestScope
+}
+
+// RequestScope records the org and project query parameters received by a request.
+type RequestScope struct {
+	OrgIdentifier     string
+	ProjectIdentifier string
 }
 
 const fakeCodeAPIBasePath = "/code/api/v1/"
@@ -53,6 +60,13 @@ func (f *FakeCodeAPI) Requests() []string {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([]string(nil), f.requests...)
+}
+
+// RequestScopes returns the scope received for each request, in request order.
+func (f *FakeCodeAPI) RequestScopes() []RequestScope {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]RequestScope(nil), f.scopes...)
 }
 
 // Has reports whether an object exists. path is relative to the API base path,
@@ -89,6 +103,10 @@ func (f *FakeCodeAPI) serve(w http.ResponseWriter, r *http.Request) {
 	path := strings.Trim(strings.TrimPrefix(r.URL.Path, fakeCodeAPIBasePath), "/")
 	status := f.handleLocked(w, r, path)
 	f.requests = append(f.requests, fmt.Sprintf("%s %s -> %d", r.Method, path, status))
+	f.scopes = append(f.scopes, RequestScope{
+		OrgIdentifier:     r.URL.Query().Get("orgIdentifier"),
+		ProjectIdentifier: r.URL.Query().Get("projectIdentifier"),
+	})
 }
 
 func (f *FakeCodeAPI) handleLocked(w http.ResponseWriter, r *http.Request, path string) int {

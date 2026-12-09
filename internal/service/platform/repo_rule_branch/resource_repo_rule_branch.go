@@ -3,6 +3,7 @@ package repo_rule_branch
 import (
 	"context"
 	"fmt"
+	"math"
 	"net/http"
 	"strings"
 
@@ -12,6 +13,7 @@ import (
 	"github.com/harness/terraform-provider-harness/internal"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/diag"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
+	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/validation"
 )
 
 func ResourceRepoBranchRule() *schema.Resource {
@@ -38,16 +40,31 @@ func resourceRepoBranchRuleRead(ctx context.Context, d *schema.ResourceData, met
 	projectID := helpers.BuildField(d, "project_id")
 	repoIdentifier := d.Get("repo_identifier").(string)
 
-	rule, resp, err := c.RepositoryApi.RuleGet(
-		ctx,
-		c.AccountId,
-		repoIdentifier,
-		d.Id(),
-		&code.RepositoryApiRuleGetOpts{
-			OrgIdentifier:     orgID,
-			ProjectIdentifier: projectID,
-		},
-	)
+	var rule code.OpenapiRule
+	var resp *http.Response
+	var err error
+	if repoIdentifier == "" {
+		rule, resp, err = c.RulesApi.SpaceRuleGet(
+			ctx,
+			c.AccountId,
+			d.Id(),
+			&code.RulesApiSpaceRuleGetOpts{
+				OrgIdentifier:     orgID,
+				ProjectIdentifier: projectID,
+			},
+		)
+	} else {
+		rule, resp, err = c.RepositoryApi.RuleGet(
+			ctx,
+			c.AccountId,
+			repoIdentifier,
+			d.Id(),
+			&code.RepositoryApiRuleGetOpts{
+				OrgIdentifier:     orgID,
+				ProjectIdentifier: projectID,
+			},
+		)
+	}
 	if err != nil {
 		return helpers.HandleCodeReadApiError(err, d, resp)
 	}
@@ -74,8 +91,34 @@ func resourceRepoBranchRuleCreateOrUpdate(
 	if err != nil {
 		return helpers.HandleApiError(err, d, nil)
 	}
+	if repoIdentifier == "" && id != "" && body.RepoTarget == nil {
+		body.RepoTarget = &code.ProtectionRepoTarget{}
+	}
 	// determine what type of write the change requires
-	if id != "" {
+	if repoIdentifier == "" {
+		if id != "" {
+			rule, resp, err = c.RulesApi.SpaceRuleUpdate(
+				ctx,
+				c.AccountId,
+				id,
+				&code.RulesApiSpaceRuleUpdateOpts{
+					Body:              optional.NewInterface(body),
+					OrgIdentifier:     orgID,
+					ProjectIdentifier: projectID,
+				},
+			)
+		} else {
+			rule, resp, err = c.RulesApi.SpaceRuleAdd(
+				ctx,
+				c.AccountId,
+				&code.RulesApiSpaceRuleAddOpts{
+					Body:              optional.NewInterface(body),
+					OrgIdentifier:     orgID,
+					ProjectIdentifier: projectID,
+				},
+			)
+		}
+	} else if id != "" {
 		// update rule
 		rule, resp, err = c.RepositoryApi.RuleUpdate(
 			ctx,
@@ -116,16 +159,33 @@ func resourceRepoBranchRuleDelete(
 ) diag.Diagnostics {
 	c, ctx := meta.(*internal.Session).GetCodeClientWithContext(ctx)
 
-	resp, err := c.RepositoryApi.RuleDelete(
-		ctx,
-		c.AccountId,
-		d.Get("repo_identifier").(string),
-		d.Id(),
-		&code.RepositoryApiRuleDeleteOpts{
-			OrgIdentifier:     helpers.BuildField(d, "org_id"),
-			ProjectIdentifier: helpers.BuildField(d, "project_id"),
-		},
-	)
+	var resp *http.Response
+	var err error
+	repoIdentifier := d.Get("repo_identifier").(string)
+	orgID := helpers.BuildField(d, "org_id")
+	projectID := helpers.BuildField(d, "project_id")
+	if repoIdentifier == "" {
+		resp, err = c.RulesApi.SpaceRuleDelete(
+			ctx,
+			c.AccountId,
+			d.Id(),
+			&code.RulesApiSpaceRuleDeleteOpts{
+				OrgIdentifier:     orgID,
+				ProjectIdentifier: projectID,
+			},
+		)
+	} else {
+		resp, err = c.RepositoryApi.RuleDelete(
+			ctx,
+			c.AccountId,
+			repoIdentifier,
+			d.Id(),
+			&code.RepositoryApiRuleDeleteOpts{
+				OrgIdentifier:     orgID,
+				ProjectIdentifier: projectID,
+			},
+		)
+	}
 	if err != nil {
 		return helpers.HandleCodeDeleteApiError(err, d, resp)
 	}
@@ -148,9 +208,41 @@ func buildRepoBranchRuleBody(d *schema.ResourceData) (*code.OpenapiRule, error) 
 		Description: d.Get("description").(string),
 		Identifier:  d.Get("identifier").(string),
 		Pattern:     buildPattern(d),
+		RepoTarget:  buildRepoTarget(d),
 		State:       &state,
 		Type_:       &ruleType,
 	}, nil
+}
+
+func buildRepoTarget(d *schema.ResourceData) *code.ProtectionRepoTarget {
+	target := extractSubSchemaSet(d, "repo_target")
+	if len(target) == 0 {
+		return nil
+	}
+	return &code.ProtectionRepoTarget{
+		Include: buildRepoTargetFilter(target["include"]),
+		Exclude: buildRepoTargetFilter(target["exclude"]),
+	}
+}
+
+func buildRepoTargetFilter(value interface{}) *code.ProtectionRepoTargetFilter {
+	set, ok := value.(*schema.Set)
+	if !ok || set.Len() == 0 {
+		return nil
+	}
+	filter := set.List()[0].(map[string]interface{})
+	return &code.ProtectionRepoTargetFilter{
+		Ids:      convertSliceToInt32(filter["ids"].([]interface{})),
+		Patterns: interfaceSliceToString(filter["patterns"].([]interface{})),
+	}
+}
+
+func convertSliceToInt32(values []interface{}) []int32 {
+	result := make([]int32, 0, len(values))
+	for _, value := range values {
+		result = append(result, int32(value.(int)))
+	}
+	return result
 }
 
 func buildPattern(d *schema.ResourceData) *code.ProtectionPattern {
@@ -301,6 +393,7 @@ func readRepoBranchRule(d *schema.ResourceData, rule *code.OpenapiRule, orgId st
 		pattern["default_branch"] = rule.Pattern.Default_
 		d.Set("pattern", []interface{}{pattern})
 	}
+	readRepoTarget(d, rule.RepoTarget)
 	bypass := map[string]interface{}{}
 	bypass["repo_owners"] = rule.Definition.Bypass.RepoOwners
 	bypass["user_ids"] = rule.Definition.Bypass.UserIds
@@ -321,6 +414,33 @@ func readRepoBranchRule(d *schema.ResourceData, rule *code.OpenapiRule, orgId st
 	d.Set("policies", []interface{}{rules})
 }
 
+func readRepoTarget(d *schema.ResourceData, repoTarget *code.ProtectionRepoTarget) {
+	if repoTarget == nil {
+		d.Set("repo_target", nil)
+		return
+	}
+	include := readRepoTargetFilter(repoTarget.Include)
+	exclude := readRepoTargetFilter(repoTarget.Exclude)
+	if include == nil && exclude == nil {
+		d.Set("repo_target", nil)
+		return
+	}
+	d.Set("repo_target", []interface{}{map[string]interface{}{
+		"include": include,
+		"exclude": exclude,
+	}})
+}
+
+func readRepoTargetFilter(filter *code.ProtectionRepoTargetFilter) []interface{} {
+	if filter == nil || (len(filter.Ids) == 0 && len(filter.Patterns) == 0) {
+		return nil
+	}
+	return []interface{}{map[string]interface{}{
+		"ids":      filter.Ids,
+		"patterns": filter.Patterns,
+	}}
+}
+
 func interfaceSliceToString(ds []interface{}) []string {
 	list := make([]string, 0)
 
@@ -331,12 +451,54 @@ func interfaceSliceToString(ds []interface{}) []string {
 	return list
 }
 
+func repoTargetFilterSchema(description string) *schema.Schema {
+	return &schema.Schema{
+		Description: description,
+		Type:        schema.TypeSet,
+		Optional:    true,
+		MaxItems:    1,
+		Elem: &schema.Resource{
+			Schema: map[string]*schema.Schema{
+				"ids": {
+					Description: "Numeric repository IDs.",
+					Type:        schema.TypeList,
+					Optional:    true,
+					Elem: &schema.Schema{
+						Type:         schema.TypeInt,
+						ValidateFunc: validation.IntBetween(math.MinInt32, math.MaxInt32),
+					},
+				},
+				"patterns": {
+					Description: "Globstar repository name patterns.",
+					Type:        schema.TypeList,
+					Optional:    true,
+					Elem:        &schema.Schema{Type: schema.TypeString},
+				},
+			},
+		},
+	}
+}
+
 func createSchema() map[string]*schema.Schema {
 	return map[string]*schema.Schema{
 		"repo_identifier": {
-			Description: "Repo identifier of the repository.",
+			Description: "Repo identifier of the repository. Omit to manage a rule at the org or project scope.",
 			Type:        schema.TypeString,
-			Required:    true,
+			Optional:    true,
+			ForceNew:    true,
+		},
+		"repo_target": {
+			Description:   "Repositories to which an org or project rule applies.",
+			Type:          schema.TypeSet,
+			Optional:      true,
+			MaxItems:      1,
+			ConflictsWith: []string{"repo_identifier"},
+			Elem: &schema.Resource{
+				Schema: map[string]*schema.Schema{
+					"include": repoTargetFilterSchema("Repositories to include in the rule."),
+					"exclude": repoTargetFilterSchema("Repositories to exclude from the rule."),
+				},
+			},
 		},
 		"identifier": {
 			Description: "Identifier of the rule.",

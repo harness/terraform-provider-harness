@@ -1,0 +1,4 @@
+```release-note:enhancement
+resource/harness_platform_repo_rule_branch: Support org- and project-scoped branch rules by making `repo_identifier` optional and adding `repo_target` include/exclude repository IDs and name patterns.
+data-source/harness_platform_repo_rule_branch: Support org- and project-scoped branch rules and `repo_target`.
+```

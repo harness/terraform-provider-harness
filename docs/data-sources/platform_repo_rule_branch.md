@@ -20,7 +20,6 @@ Data source for retrieving a Harness repo branch rule.
 - `bypass` (Block Set, Min: 1) List of users who can bypass this rule. (see [below for nested schema](#nestedblock--bypass))
 - `identifier` (String) Identifier of the rule.
 - `policies` (Block Set, Min: 1) Policies to be applied for this rule. (see [below for nested schema](#nestedblock--policies))
-- `repo_identifier` (String) Repo identifier of the repository.
 - `state` (String) State of the rule (active, disable, monitor).
 
 ### Optional
@@ -29,6 +28,8 @@ Data source for retrieving a Harness repo branch rule.
 - `org_id` (String) Unique identifier of the organization.
 - `pattern` (Block Set) Pattern of branch to which rule will apply. (see [below for nested schema](#nestedblock--pattern))
 - `project_id` (String) Unique identifier of the project.
+- `repo_identifier` (String) Repo identifier of the repository. Omit to manage a rule at the org or project scope.
+- `repo_target` (Block Set, Max: 1) Repositories to which an org or project rule applies. (see [below for nested schema](#nestedblock--repo_target))
 
 ### Read-Only
 
@@ -73,3 +74,29 @@ Optional:
 - `default_branch` (Boolean) Should rule apply to default branch of the repository.
 - `exclude` (List of String) Globstar branch patterns on which rules will NOT be applied.
 - `include` (List of String) Globstar branch patterns on which rules will be applied.
+
+
+<a id="nestedblock--repo_target"></a>
+### Nested Schema for `repo_target`
+
+Optional:
+
+- `exclude` (Block Set, Max: 1) Repositories to exclude from the rule. (see [below for nested schema](#nestedblock--repo_target--exclude))
+- `include` (Block Set, Max: 1) Repositories to include in the rule. (see [below for nested schema](#nestedblock--repo_target--include))
+
+<a id="nestedblock--repo_target--exclude"></a>
+### Nested Schema for `repo_target.exclude`
+
+Optional:
+
+- `ids` (List of Number) Numeric repository IDs.
+- `patterns` (List of String) Globstar repository name patterns.
+
+
+<a id="nestedblock--repo_target--include"></a>
+### Nested Schema for `repo_target.include`
+
+Optional:
+
+- `ids` (List of Number) Numeric repository IDs.
+- `patterns` (List of String) Globstar repository name patterns.

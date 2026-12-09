@@ -2,6 +2,7 @@ package repo_rule_branch
 
 import (
 	"context"
+	"net/http"
 
 	"github.com/harness/harness-go-sdk/harness/code"
 	"github.com/harness/terraform-provider-harness/helpers"
@@ -29,17 +30,32 @@ func dataSourceRepoRuleRead(ctx context.Context, d *schema.ResourceData, meta in
 	orgID := helpers.BuildField(d, "org_id")
 	projectID := helpers.BuildField(d, "project_id")
 
-	rule, resp, err := c.RepositoryApi.RuleGet(
-		ctx,
-		c.AccountId,
-		repoIdentifier,
-		d.Id(),
-		&code.RepositoryApiRuleGetOpts{
-			OrgIdentifier:     orgID,
-			ProjectIdentifier: projectID,
-		},
-	)
-	if resp.StatusCode == 404 {
+	var rule code.OpenapiRule
+	var resp *http.Response
+	var err error
+	if repoIdentifier == "" {
+		rule, resp, err = c.RulesApi.SpaceRuleGet(
+			ctx,
+			c.AccountId,
+			d.Get("identifier").(string),
+			&code.RulesApiSpaceRuleGetOpts{
+				OrgIdentifier:     orgID,
+				ProjectIdentifier: projectID,
+			},
+		)
+	} else {
+		rule, resp, err = c.RepositoryApi.RuleGet(
+			ctx,
+			c.AccountId,
+			repoIdentifier,
+			d.Get("identifier").(string),
+			&code.RepositoryApiRuleGetOpts{
+				OrgIdentifier:     orgID,
+				ProjectIdentifier: projectID,
+			},
+		)
+	}
+	if resp != nil && resp.StatusCode == 404 {
 		d.SetId("")
 		d.MarkNewResource()
 		return nil

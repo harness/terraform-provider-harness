@@ -504,12 +504,15 @@ var GitopsAgentProjectImporter = &schema.ResourceImporter{
 	},
 }
 
-// The id used for the import should be in the format <org_id>/<project_id>/<repoIdentifier>/<identifier>
+// Repository rules use <org_id>/<project_id>/<repoIdentifier>/<identifier>. Space rules
+// leave repoIdentifier empty, for example <org_id>/<project_id>//<identifier>.
 var RepoRuleResourceImporter = &schema.ResourceImporter{
 	State: func(d *schema.ResourceData, meta interface{}) ([]*schema.ResourceData, error) {
 		parts := strings.Split(d.Id(), "/")
 		if len(parts) == 2 { //Account level
-			d.Set("repo_identifier", parts[0])
+			if parts[0] != "" {
+				d.Set("repo_identifier", parts[0])
+			}
 			d.Set("identifier", parts[1])
 			d.SetId(parts[1])
 			return []*schema.ResourceData{d}, nil
@@ -517,7 +520,9 @@ var RepoRuleResourceImporter = &schema.ResourceImporter{
 
 		if len(parts) == 3 { //Org level
 			d.Set("org_id", parts[0])
-			d.Set("repo_identifier", parts[1])
+			if parts[1] != "" {
+				d.Set("repo_identifier", parts[1])
+			}
 			d.Set("identifier", parts[2])
 			d.SetId(parts[2])
 			return []*schema.ResourceData{d}, nil
@@ -526,7 +531,9 @@ var RepoRuleResourceImporter = &schema.ResourceImporter{
 		if len(parts) == 4 { //Project level
 			d.Set("org_id", parts[0])
 			d.Set("project_id", parts[1])
-			d.Set("repo_identifier", parts[2])
+			if parts[2] != "" {
+				d.Set("repo_identifier", parts[2])
+			}
 			d.Set("identifier", parts[3])
 			d.SetId(parts[3])
 			return []*schema.ResourceData{d}, nil
