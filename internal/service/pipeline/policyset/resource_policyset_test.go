@@ -3,6 +3,7 @@ package policyset_test
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"testing"
 
 	"github.com/antihax/optional"
@@ -120,6 +121,63 @@ func TestAccResourcePolicysetCrossScope(t *testing.T) {
 			},
 		},
 	})
+}
+
+// A bare identifier for an account-scope policy must fail with the API's not-found message and a hint,
+// not with "inconsistent result after apply". The policy set created before the link failed is tainted,
+// so fixing the identifier in the next apply replaces it instead of failing on a duplicate identifier.
+func TestAccResourcePolicysetBareCrossScopeReference(t *testing.T) {
+	id := fmt.Sprintf("%s%s", t.Name(), utils.RandStringBytes(5))
+	resourceName := "harness_platform_policyset.test"
+	policyIdentifier := fmt.Sprintf("policy%s", utils.RandStringBytes(5))
+
+	resource.UnitTest(t, resource.TestCase{
+		PreCheck:          func() { acctest.TestAccPreCheck(t) },
+		ProviderFactories: acctest.ProviderFactories,
+		CheckDestroy:      testAccPolicysetDestroy(resourceName),
+		Steps: []resource.TestStep{
+			{
+				Config: testAccResourcePolicysetCrossScopeReference(id, policyIdentifier, "harness_platform_policy.test.identifier"),
+				// Terraform wraps long error text at 78 columns, so match across line breaks.
+				ExpectError: regexp.MustCompile(`(?s)Not\s+Found:.*policy\s+identifier\s+'` + policyIdentifier + `'\s+not\s+found.*account\.<policy_id>`),
+			},
+			{
+				Config: testAccResourcePolicysetCrossScopeReference(id, policyIdentifier, `"account.${harness_platform_policy.test.identifier}"`),
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr(resourceName, "policy_references.#", "1"),
+				),
+			},
+		},
+	})
+}
+
+func testAccResourcePolicysetCrossScopeReference(id, policyIdentifier, policyReference string) string {
+	return fmt.Sprintf(`
+		resource "harness_platform_organization" "test" {
+			identifier = "%[1]s"
+			name       = "%[1]s"
+		}
+
+		resource "harness_platform_policy" "test" {
+			identifier = "%[2]s"
+			name       = "%[2]s"
+			rego       = "some text"
+		}
+
+		resource "harness_platform_policyset" "test" {
+			identifier = "%[1]s"
+			name       = "%[1]s"
+			org_id     = harness_platform_organization.test.id
+			action     = "onrun"
+			type       = "pipeline"
+			enabled    = false
+
+			policy_references {
+				identifier = %[3]s
+				severity   = "warning"
+			}
+		}
+`, id, policyIdentifier, policyReference)
 }
 
 func testAccResourcePolicysetCrossScope(id, policyIdentifier string) string {

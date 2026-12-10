@@ -118,15 +118,7 @@ func HandlePolicyApiError(err error, d *schema.ResourceData, httpResp *http.Resp
 	se, ok := err.(policymgmt.GenericSwaggerError)
 	if ok && httpResp != nil {
 		if httpResp.StatusCode == 400 {
-			// Extract error message from SDK error object instead of re-reading response body
-			errorBody := se.Body()
-			var jsonMap map[string]interface{}
-			if err := json.Unmarshal(errorBody, &jsonMap); err == nil {
-				if message, exists := jsonMap["message"]; exists {
-					return diag.Errorf("Bad Request: %s", message)
-				}
-			}
-			return diag.Errorf("Bad Request: %s", string(errorBody))
+			return diag.Errorf("Bad Request: %s", policyApiErrorMessage(se))
 		}
 		if httpResp.StatusCode == 401 {
 			return diag.Errorf("%s", httpResp.Status+"\n"+"Hint:\n"+
@@ -148,6 +140,37 @@ func HandlePolicyApiError(err error, d *schema.ResourceData, httpResp *http.Resp
 		return handleUndefinedResponseTypeError(httpResp)
 	}
 	return handleApiError(err, d, httpResp, false)
+}
+
+// HandlePolicyApiWriteError handles an error from a policy-mgmt create or update call.
+//
+// HandlePolicyApiError treats a 404 as "deleted outside Terraform": it clears the ID and returns no
+// error, which is right for a read. On a write it makes Terraform fail with "Root object was present,
+// but now absent". Here a 404 is returned as an error carrying the API message, followed by
+// notFoundHint when it is not empty. Every other status is handled by HandlePolicyApiError.
+func HandlePolicyApiWriteError(err error, d *schema.ResourceData, httpResp *http.Response, notFoundHint string) diag.Diagnostics {
+	se, ok := err.(policymgmt.GenericSwaggerError)
+	if ok && httpResp != nil && httpResp.StatusCode == http.StatusNotFound {
+		message := policyApiErrorMessage(se)
+		if notFoundHint != "" {
+			return diag.Errorf("Not Found: %s. %s", message, notFoundHint)
+		}
+		return diag.Errorf("Not Found: %s", message)
+	}
+	return HandlePolicyApiError(err, d, httpResp)
+}
+
+// policyApiErrorMessage returns the "message" field of a policy-mgmt error body, or the raw body
+// when it is not JSON or has no message.
+func policyApiErrorMessage(se policymgmt.GenericSwaggerError) string {
+	body := se.Body()
+	var apiErr struct {
+		Message string `json:"message"`
+	}
+	if json.Unmarshal(body, &apiErr) == nil && apiErr.Message != "" {
+		return apiErr.Message
+	}
+	return string(body)
 }
 
 func handleApiError(err error, d *schema.ResourceData, httpResp *http.Response, read bool) diag.Diagnostics {

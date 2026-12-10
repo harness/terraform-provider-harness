@@ -1,0 +1,3 @@
+```release-note:bug
+resource/harness_platform_policyset: Fixed `terraform apply` failing with "Provider produced inconsistent result after apply" and leaving an untracked policy set behind when a linked policy is not found, for example an account-scope policy referenced from an org-scope policy set without the `account.` prefix. The apply now fails with the API's not-found message and a hint to use a scope-qualified identifier such as `account.<policy_id>`, and the policy set is tracked and replaced on the next apply.
+```

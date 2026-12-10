@@ -107,6 +107,11 @@ func ResourcePolicyset() *schema.Resource {
 	return resource
 }
 
+// scopeQualifiedPolicyHint is appended to a not-found error from the call that links policies. A
+// bare identifier only resolves at the policy set's own scope.
+const scopeQualifiedPolicyHint = "If a linked policy is saved at a broader scope than this policy set, " +
+	"use a scope-qualified identifier such as 'account.<policy_id>' or 'org.<policy_id>'."
+
 func resourcePolicysetRead(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
 	c := meta.(*internal.Session).GetPolicyManagementClient()
 
@@ -165,9 +170,12 @@ func resourcePolicysetCreateOrUpdate(ctx context.Context, d *schema.ResourceData
 		}
 		createPolicySet, createHttpResp, createErr := c.PolicysetsApi.PolicysetsCreate(ctx, body, &localVarOptionals)
 		if createErr != nil {
-			return helpers.HandlePolicyApiError(createErr, d, createHttpResp)
+			return helpers.HandlePolicyApiWriteError(createErr, d, createHttpResp, "")
 		}
 		id = createPolicySet.Identifier
+		// Policies are linked in the update call below. Record the ID now so that if it fails the
+		// policy set is tainted and replaced on the next apply, instead of being left behind in Harness.
+		d.SetId(id)
 	}
 	// NB we can only add policies to a policyset after it has been created, so we need to do this in the update.
 	// Description is a pointer so an empty value is still sent. The SDK omits a nil or a plain
@@ -193,8 +201,14 @@ func resourcePolicysetCreateOrUpdate(ctx context.Context, d *schema.ResourceData
 	if d.Get("org_id").(string) != "" {
 		localVarOptionals.OrgIdentifier = helpers.BuildField(d, "org_id")
 	}
+	// A 404 on this call usually means a linked policy was not found; a 404 on the find below does not.
+	notFoundHint := ""
+	if len(policies) > 0 {
+		notFoundHint = scopeQualifiedPolicyHint
+	}
 	httpResp, err = c.PolicysetsApi.PolicysetsUpdate(ctx, body, id, &localVarOptionals)
 	if err == nil && httpResp.StatusCode == http.StatusNoContent {
+		notFoundHint = ""
 		// if we get a 204, we need to get the policy again to get the updated values
 		findLocalVarOptionals := policymgmt.PolicysetsApiPolicysetsFindOpts{
 			AccountIdentifier: optional.NewString(meta.(*internal.Session).AccountId),
@@ -211,7 +225,7 @@ func resourcePolicysetCreateOrUpdate(ctx context.Context, d *schema.ResourceData
 	}
 
 	if err != nil {
-		return helpers.HandlePolicyApiError(err, d, httpResp)
+		return helpers.HandlePolicyApiWriteError(err, d, httpResp, notFoundHint)
 	}
 
 	readPolicyset(d, responsePolicyset)
