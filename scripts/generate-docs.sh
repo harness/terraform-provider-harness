@@ -99,9 +99,19 @@ collect_target_docs() {
         [ -z "$file" ] && continue
 
         case "$file" in
+            templates/data-sources/*.md.tmpl|templates/resources/*.md.tmpl)
+                # A per-page template only affects the page it renders, so map
+                # it to that doc instead of forcing a full-repo regeneration.
+                template_name="$(basename "$file" .md.tmpl)"
+                template_type="$(basename "$(dirname "$file")")"
+                if [ -f "docs/$template_type/${template_name}.md" ]; then
+                    echo "$template_type/${template_name}.md" >> "$TARGET_DOCS_FILE"
+                fi
+                continue
+                ;;
             templates/*)
-                # Only templates/* changes affect every rendered page's
-                # structure. main.go/go.mod/go.sum carry no doc-visible
+                # Other templates/* changes (index, guides) can affect every
+                # rendered page's structure. main.go/go.mod/go.sum carry no doc-visible
                 # schema content, so they shouldn't force a full-repo doc
                 # parity check against the existing docs/ backlog.
                 FULL_REGEN_REQUIRED="true"

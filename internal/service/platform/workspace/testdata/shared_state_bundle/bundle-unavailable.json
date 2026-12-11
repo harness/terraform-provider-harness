@@ -1,0 +1,65 @@
+{
+  "consumer": {
+    "account": "acct1",
+    "org": "platform",
+    "project": "apps",
+    "workspace": "web_app"
+  },
+  "created_at": "2026-12-08T10:00:00Z",
+  "producers": [
+    {
+      "access_level": "OUTPUTS",
+      "org": "platform",
+      "outputs": {
+        "vpc_id": {
+          "sensitive": false,
+          "type": "string",
+          "value": "vpc-0123456789"
+        }
+      },
+      "project": "network",
+      "projection": {
+        "captured_at": "2026-12-08T09:30:00Z",
+        "lineage": "2f1d0f3a-6b0e-4a35-8d3a-5d6f1f8a9c11",
+        "serial": 7,
+        "source_execution_id": "exec_net_0042",
+        "terraform_version": "1.5.7"
+      },
+      "status": "AVAILABLE",
+      "workspace": "core_network"
+    },
+    {
+      "access_level": "OUTPUTS",
+      "org": "platform",
+      "project": "network",
+      "projection": {
+        "captured_at": "2026-12-07T09:30:00Z",
+        "lineage": "aa0d0f3a-6b0e-4a35-8d3a-5d6f1f8a9c22",
+        "serial": 2,
+        "source_execution_id": "exec_dns_0007",
+        "terraform_version": "1.5.7"
+      },
+      "status": "UNAVAILABLE",
+      "unavailable_reason": "PRODUCER_APPLYING",
+      "workspace": "dns"
+    },
+    {
+      "access_level": "OUTPUTS",
+      "org": "platform",
+      "project": "network",
+      "status": "UNAVAILABLE",
+      "unavailable_reason": "NO_OUTPUT_PROJECTION",
+      "workspace": "new_workspace"
+    },
+    {
+      "access_level": "OUTPUTS",
+      "org": "platform",
+      "project": "network",
+      "status": "UNAVAILABLE",
+      "unavailable_reason": "SHARING_PAUSED",
+      "workspace": "paused_workspace"
+    }
+  ],
+  "schema_version": 1,
+  "stage_execution_id": "stage_exec_0004"
+}

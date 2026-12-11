@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/hashicorp/terraform-plugin-framework/datasource"
 	"github.com/hashicorp/terraform-plugin-framework/providerserver"
 	"github.com/hashicorp/terraform-plugin-go/tfprotov5"
 	"github.com/hashicorp/terraform-plugin-mux/tf5muxserver"
@@ -36,6 +37,24 @@ func TestMuxServer_ProviderSchemaAndEphemeral(t *testing.T) {
 	if _, ok := schemaResp.ResourceSchemas["harness_platform_gitops_agent"]; !ok {
 		t.Error("SDKv2 resource harness_platform_gitops_agent missing after mux")
 	}
+	if _, ok := schemaResp.DataSourceSchemas["harness_platform_workspace_shared_outputs"]; !ok {
+		t.Error("framework data source harness_platform_workspace_shared_outputs not exposed")
+	}
+	if _, ok := schemaResp.DataSourceSchemas["harness_platform_workspace_output"]; !ok {
+		t.Error("SDKv2 data source harness_platform_workspace_output missing after mux")
+	}
+}
+
+func frameworkDataSourceNames(t *testing.T) []string {
+	t.Helper()
+	ctx := context.Background()
+	var names []string
+	for _, newDataSource := range NewFrameworkProvider("test")().DataSources(ctx) {
+		var resp datasource.MetadataResponse
+		newDataSource().Metadata(ctx, datasource.MetadataRequest{ProviderTypeName: "harness"}, &resp)
+		names = append(names, resp.TypeName)
+	}
+	return names
 }
 
 // Muxing must not add, drop or alter any SDKv2 resource or data source schema: every consumer of the
@@ -64,8 +83,11 @@ func TestMuxServer_DoesNotAlterSDKv2Schemas(t *testing.T) {
 	if len(muxResp.ResourceSchemas) != len(sdkResp.ResourceSchemas) {
 		t.Errorf("resource count changed: sdk=%d mux=%d", len(sdkResp.ResourceSchemas), len(muxResp.ResourceSchemas))
 	}
-	if len(muxResp.DataSourceSchemas) != len(sdkResp.DataSourceSchemas) {
-		t.Errorf("data source count changed: sdk=%d mux=%d", len(sdkResp.DataSourceSchemas), len(muxResp.DataSourceSchemas))
+	// Framework data sources are additive; each must have a distinct name from every SDKv2 one.
+	frameworkDataSources := len(frameworkDataSourceNames(t))
+	if len(muxResp.DataSourceSchemas) != len(sdkResp.DataSourceSchemas)+frameworkDataSources {
+		t.Errorf("data source count mismatch: sdk=%d framework=%d mux=%d",
+			len(sdkResp.DataSourceSchemas), frameworkDataSources, len(muxResp.DataSourceSchemas))
 	}
 	for name, want := range sdkResp.ResourceSchemas {
 		got, ok := muxResp.ResourceSchemas[name]

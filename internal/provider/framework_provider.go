@@ -8,6 +8,7 @@ import (
 	"github.com/harness/harness-go-sdk/harness/utils"
 	"github.com/harness/terraform-provider-harness/internal"
 	gitops_agent "github.com/harness/terraform-provider-harness/internal/service/platform/gitops/agent"
+	"github.com/harness/terraform-provider-harness/internal/service/platform/workspace"
 	"github.com/hashicorp/terraform-plugin-framework/datasource"
 	"github.com/hashicorp/terraform-plugin-framework/ephemeral"
 	"github.com/hashicorp/terraform-plugin-framework/provider"
@@ -16,7 +17,8 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/types"
 )
 
-// frameworkProvider serves only ephemeral resources, which the SDKv2 provider cannot express.
+// frameworkProvider serves ephemeral resources, which the SDKv2 provider cannot express, and the
+// data sources that need Plugin Framework features (dynamic attributes).
 // It is muxed with the SDKv2 provider in main.go, so its provider schema must stay identical
 // to the SDKv2 one. Descriptions are read from the SDKv2 schema to prevent drift.
 type frameworkProvider struct {
@@ -96,7 +98,9 @@ func (p *frameworkProvider) Resources(_ context.Context) []func() resource.Resou
 }
 
 func (p *frameworkProvider) DataSources(_ context.Context) []func() datasource.DataSource {
-	return nil
+	return []func() datasource.DataSource{
+		workspace.NewWorkspaceSharedOutputsDataSource,
+	}
 }
 
 func (p *frameworkProvider) EphemeralResources(_ context.Context) []func() ephemeral.EphemeralResource {

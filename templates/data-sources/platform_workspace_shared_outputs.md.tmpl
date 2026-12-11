@@ -1,0 +1,68 @@
+---
+page_title: "{{.Name}} {{.Type}} - {{.RenderedProviderName}}"
+subcategory: "Next Gen"
+description: |-
+  {{ .Description | plainmarkdown | trimspace }}
+---
+
+# {{.Name}} ({{.Type}})
+
+{{ .Description | trimspace }}
+
+{{ if .HasExample -}}
+## Example Usage
+
+{{ tffile .ExampleFile }}
+{{- end }}
+
+## Running outside an IaCM stage
+
+This data source is stage-only and fails closed by design. It makes no Harness API call and uses no Harness credential: it reads only the verified shared-state bundle that Harness supplies to Terraform steps in an IaCM workspace stage. Outside a stage (a local `terraform plan` or `apply`, a Run step, other CI) the bundle does not exist and reading fails with an error.
+
+To run the same configuration locally, make the data source conditional on a boolean variable and pass the values yourself with `-var`:
+
+```terraform
+variable "use_shared_state" {
+  type        = bool
+  description = "Read shared outputs from the IaCM stage bundle. Set to false for local runs."
+  default     = true
+}
+
+variable "vpc_id" {
+  type        = string
+  description = "Local override for the producer's vpc_id output. Used only when use_shared_state is false."
+  default     = null
+}
+
+data "harness_platform_workspace_shared_outputs" "network" {
+  count = var.use_shared_state ? 1 : 0
+
+  org_id       = "platform"
+  project_id   = "network"
+  identifier   = "core_network"
+  output_names = ["vpc_id"]
+}
+
+locals {
+  vpc_id = var.use_shared_state ? data.harness_platform_workspace_shared_outputs.network[0].outputs.vpc_id : var.vpc_id
+}
+
+# Fail early with a clear message if a required value is missing.
+check "vpc_id_present" {
+  assert {
+    condition     = local.vpc_id != null
+    error_message = "vpc_id is required: set it with -var vpc_id=... when use_shared_state is false."
+  }
+}
+```
+
+In an IaCM stage, run with the default (`use_shared_state = true`). Locally, run `terraform plan -var use_shared_state=false -var vpc_id=vpc-0123456789abcdef0`. Use `for_each` instead of `count` if you prefer; the pattern is the same.
+
+Recommendations:
+
+- List the outputs you need in `output_names`. Reading then fails with a specific error if the producer has no such output or did not share its value, instead of the output being silently absent.
+- Add `check` blocks (as above) or `precondition` blocks on resources and outputs that depend on required values, so a missing value fails with a clear message.
+
+`HARNESS_SHARED_STATE_BUNDLE_PATH` is an internal contract between the IaCM plugin and the provider. Setting it manually, or pointing it at a hand-built file, is unsupported.
+
+{{ .SchemaMarkdown | trimspace }}

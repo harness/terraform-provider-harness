@@ -1,0 +1,3 @@
+```release-note:new-data-source
+harness_platform_workspace_shared_outputs: Read the outputs another IaCM workspace shares with this one, with native Terraform types preserved. The data source reads the local shared-outputs bundle that Harness provides inside a workspace stage and makes no Harness API call.
+```
