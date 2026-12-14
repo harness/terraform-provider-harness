@@ -19,6 +19,7 @@ import (
 
 	"github.com/harness/harness-go-sdk/harness/har"
 	"github.com/harness/harness-go-sdk/harness/idp"
+	"github.com/harness/harness-go-sdk/harness/ldap"
 	"github.com/harness/harness-go-sdk/harness/po"
 	"github.com/harness/harness-go-sdk/harness/split"
 	"github.com/harness/harness-go-sdk/harness/svcdiscovery"
@@ -313,6 +314,7 @@ func Provider(version string) func() *schema.Provider {
 				"harness_platform_login_settings":                     authentication_settings.DataSourceLoginSettings(),
 				"harness_platform_sso_oauth":                          authentication_settings.DataSourceSSOOAuth(),
 				"harness_platform_sso_saml":                           authentication_settings.DataSourceSSOSAML(),
+				"harness_platform_sso_ldap":                           authentication_settings.DataSourceSSOLDAP(),
 				"harness_platform_triggers":                           pipeline_triggers.DataSourceTriggers(),
 				"harness_platform_role_assignments":                   role_assignments.DataSourceRoleAssignments(),
 				"harness_platform_variables":                          cdng_variables.DataSourceVariables(),
@@ -540,6 +542,7 @@ func Provider(version string) func() *schema.Provider {
 				"harness_platform_login_settings":                        authentication_settings.ResourceLoginSettings(),
 				"harness_platform_sso_oauth":                             authentication_settings.ResourceSSOOAuth(),
 				"harness_platform_sso_saml":                              authentication_settings.ResourceSSOSAML(),
+				"harness_platform_sso_ldap":                              authentication_settings.ResourceSSOLDAP(),
 				"harness_platform_triggers":                              pipeline_triggers.ResourceTriggers(),
 				"harness_platform_role_assignments":                      role_assignments.ResourceRoleAssignments(),
 				"harness_platform_variables":                             cdng_variables.ResourceVariables(),
@@ -843,6 +846,19 @@ func getPOClient(d *schema.ResourceData, version string) *po.APIClient {
 	return client
 }
 
+func getLDAPClient(d *schema.ResourceData, version string) *ldap.APIClient {
+	cfg := ldap.NewConfiguration()
+	client := ldap.NewAPIClient(&ldap.Configuration{
+		AccountId:    d.Get("account_id").(string),
+		BasePath:     d.Get("endpoint").(string),
+		ApiKey:       d.Get("platform_api_key").(string),
+		UserAgent:    fmt.Sprintf("terraform-provider-harness-platform-%s", version),
+		HTTPClient:   getOpenApiHttpClient(cfg.Logger),
+		DebugLogging: openapi_client_logging.IsDebugOrHigher(cfg.Logger),
+	})
+	return client
+}
+
 func resolveFMEAdminAPIEndpoint(endpoint, override string) (string, error) {
 	if override != "" {
 		return override, nil
@@ -934,6 +950,7 @@ func configure(version string, p *schema.Provider) func(context.Context, *schema
 			HARClient:                getHarClient(d, version),
 			IDPClient:                getIDPClient(d, version),
 			POClient:                 getPOClient(d, version),
+			LDAPClient:               getLDAPClient(d, version),
 		}
 		if fmeAdminAPIEndpointErr == nil {
 			session.SplitClient = getSplitClient(d, version, fmeAdminAPIEndpoint)
