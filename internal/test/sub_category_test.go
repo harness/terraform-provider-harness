@@ -1,7 +1,6 @@
 package test
 
 import (
-	"fmt"
 	"io/ioutil"
 	"path/filepath"
 	"strings"
@@ -11,32 +10,56 @@ import (
 )
 
 func TestSubCategoryField(t *testing.T) {
-	resource_files, _ := ioutil.ReadDir(getAbsFilePath("../../docs/resources/"))
-	data_source_files, _ := ioutil.ReadDir(getAbsFilePath("../../docs/data-sources/"))
-
-	for _, er := range resource_files {
-		file_name := er.Name()
-		file_path := getAbsFilePath("../../docs/resources/" + file_name)
-		read_file, err := ioutil.ReadFile(file_path)
-
-		require.NoError(t, err)
-		if !(strings.Contains(string(read_file), fmt.Sprint(`subcategory: "Next Gen"`)) || strings.Contains(string(read_file), fmt.Sprint(`subcategory: "First Gen"`))) {
-			println("Sub category field is incorrectly populated in file " + file_name + " with file path " + file_path)
-		}
-		require.Equal(t, !(strings.Contains(string(read_file), fmt.Sprint(`subcategory: "Next Gen"`)) || strings.Contains(string(read_file), fmt.Sprint(`subcategory: "First Gen"`))), false)
+	tests := []struct {
+		directory            string
+		allowedSubcategories []string
+	}{
+		{directory: "resources", allowedSubcategories: []string{`"Next Gen"`, `"First Gen"`}},
+		{directory: "data-sources", allowedSubcategories: []string{`"Next Gen"`, `"First Gen"`}},
+		{directory: "ephemeral-resources", allowedSubcategories: []string{`"Next Gen"`, `"First Gen"`}},
+		{directory: "guides", allowedSubcategories: []string{`""`}},
 	}
 
-	for _, er := range data_source_files {
-		file_name := er.Name()
-		file_path := getAbsFilePath("../../docs/data-sources/" + file_name)
-		read_file, err := ioutil.ReadFile(file_path)
+	for _, tt := range tests {
+		t.Run(tt.directory, func(t *testing.T) {
+			files, err := ioutil.ReadDir(getAbsFilePath("../../docs/" + tt.directory))
+			require.NoError(t, err)
 
-		require.NoError(t, err)
-		if !(strings.Contains(string(read_file), fmt.Sprint(`subcategory: "Next Gen"`)) || strings.Contains(string(read_file), fmt.Sprint(`subcategory: "First Gen"`))) {
-			println("Sub category field is incorrectly populated in file " + file_name + " with file path " + file_path)
-		}
-		require.Equal(t, !(strings.Contains(string(read_file), fmt.Sprint(`subcategory: "Next Gen"`)) || strings.Contains(string(read_file), fmt.Sprint(`subcategory: "First Gen"`))), false)
+			for _, file := range files {
+				fileName := file.Name()
+				filePath := getAbsFilePath("../../docs/" + tt.directory + "/" + fileName)
+				readFile, err := ioutil.ReadFile(filePath)
+				require.NoError(t, err)
+
+				subcategory := frontmatterSubcategory(t, readFile)
+				require.Containsf(t, tt.allowedSubcategories, subcategory, "docs/%s/%s has invalid frontmatter subcategory %s; expected one of: %s", tt.directory, fileName, subcategory, strings.Join(tt.allowedSubcategories, ", "))
+			}
+		})
 	}
+}
+
+func frontmatterSubcategory(t *testing.T, content []byte) string {
+	t.Helper()
+
+	lines := strings.Split(string(content), "\n")
+	require.Equal(t, "---", lines[0], "documentation must start with a frontmatter block")
+
+	var subcategory string
+	found := false
+	for _, line := range lines[1:] {
+		if line == "---" {
+			require.True(t, found, "frontmatter must contain a subcategory")
+			return subcategory
+		}
+		if strings.HasPrefix(line, "subcategory:") {
+			require.False(t, found, "frontmatter must contain only one subcategory")
+			subcategory = strings.TrimSpace(strings.TrimPrefix(line, "subcategory:"))
+			found = true
+		}
+	}
+
+	require.FailNow(t, "documentation must end its frontmatter block with ---")
+	return ""
 }
 
 func getAbsFilePath(file_path string) string {

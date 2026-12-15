@@ -1,5 +1,5 @@
 ---
-subcategory: "Next Gen"
+subcategory: ""
 page_title: "GitOps Agent Disaster Recovery"
 description: |-
     How to create, promote, and delete GitOps agents configured for Disaster Recovery (DR).

@@ -99,7 +99,7 @@ collect_target_docs() {
         [ -z "$file" ] && continue
 
         case "$file" in
-            templates/data-sources/*.md.tmpl|templates/resources/*.md.tmpl)
+            templates/data-sources/*.md.tmpl|templates/resources/*.md.tmpl|templates/ephemeral-resources/*.md.tmpl)
                 # A per-page template only affects the page it renders, so map
                 # it to that doc instead of forcing a full-repo regeneration.
                 template_name="$(basename "$file" .md.tmpl)"

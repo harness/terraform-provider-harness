@@ -1,0 +1,3 @@
+```release-note:bug
+docs: group the GitOps agent disaster recovery guide with other guides and place the GitOps agent token ephemeral resource under the single `Next Gen` Terraform Registry navigation category.
+```
