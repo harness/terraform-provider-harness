@@ -27,4 +27,4 @@ Create and delete a Harness FME (Split) API key. Only `server_side` and `client_
 
 - `api_key` (String, Sensitive) The secret API key value (only set on initial create).
 - `id` (String) The ID of this resource.
-- `key_id` (String) Identifier used with the Split delete API (same as `id`). When the create response includes `id`, that is used; otherwise the returned `key` value.
+- `key_id` (String, Sensitive) Identifier used with the Split delete API (same as `id`). When the create response includes `id`, that is used; otherwise the returned `key` value, which is a live SDK credential. Marked sensitive so it is redacted from plan and apply output; it is still stored in Terraform state, so protect state files.

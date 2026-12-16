@@ -41,3 +41,18 @@ func TestSplitAPIKeyResourceID(t *testing.T) {
 		t.Fatalf("prefer id: %q", got)
 	}
 }
+
+// key_id can hold the live SDK credential when the Split create response omits id (FME-18377),
+// so it must be redacted from plan and apply output.
+func TestFMEAPIKeySchemaSensitiveFields(t *testing.T) {
+	s := ResourceFMEApiKey().Schema
+	for _, field := range []string{"api_key", "key_id"} {
+		attr, ok := s[field]
+		if !ok {
+			t.Fatalf("schema is missing %q", field)
+		}
+		if !attr.Sensitive {
+			t.Errorf("%q must be Sensitive: it can contain the live SDK credential", field)
+		}
+	}
+}

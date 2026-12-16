@@ -70,9 +70,10 @@ func ResourceFMEApiKey() *schema.Resource {
 				Sensitive:   true,
 			},
 			"key_id": {
-				Description: "Identifier used with the Split delete API (same as `id`). When the create response includes `id`, that is used; otherwise the returned `key` value.",
+				Description: "Identifier used with the Split delete API (same as `id`). When the create response includes `id`, that is used; otherwise the returned `key` value, which is a live SDK credential. Marked sensitive so it is redacted from plan and apply output; it is still stored in Terraform state, so protect state files.",
 				Type:        schema.TypeString,
 				Computed:    true,
+				Sensitive:   true,
 			},
 		},
 	}
