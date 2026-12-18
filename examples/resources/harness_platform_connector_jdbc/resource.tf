@@ -174,3 +174,25 @@ resource "harness_platform_connector_jdbc" "inherit_from_delegate_example" {
     }
   }
 }
+# URL with inputs. Each harness_platform_db_instance using this connector sets the values
+# through connector_inputs; an input it leaves out uses the default.
+resource "harness_platform_connector_jdbc" "inputs_example" {
+  identifier         = "jdbc_inputs"
+  name               = "JDBC With Inputs"
+  description        = "JDBC connector whose URL is filled in per database instance"
+  tags               = ["foo:bar"]
+  url                = "jdbc:postgresql://<+dbInstanceInputs.host>:5432/<+dbInstanceInputs.dbname>"
+  delegate_selectors = ["harness-delegate"]
+  inputs {
+    name = "host"
+  }
+  inputs {
+    name    = "dbname"
+    type    = "string"
+    default = "postgres"
+  }
+  credentials {
+    username     = "admin"
+    password_ref = "account.secret_id"
+  }
+}

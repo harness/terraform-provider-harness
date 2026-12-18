@@ -37,6 +37,7 @@ data "harness_platform_connector_jdbc" "example" {
 - `delegate_selectors` (Set of String) Tags to filter delegates for connection.
 - `description` (String) Description of the resource.
 - `id` (String) The ID of this resource.
+- `inputs` (Set of Object) Inputs that the URL can reference as `<+dbInstanceInputs.<name>>`. (see [below for nested schema](#nestedatt--inputs))
 - `tags` (Set of String) Tags to associate with the resource.
 - `url` (String) The URL of the database server.
 
@@ -111,3 +112,14 @@ Read-Only:
 - `password_ref` (String)
 - `username` (String)
 - `username_ref` (String)
+
+
+
+<a id="nestedatt--inputs"></a>
+### Nested Schema for `inputs`
+
+Read-Only:
+
+- `default` (String)
+- `name` (String)
+- `type` (String)

@@ -1,0 +1,7 @@
+```release-note:enhancement
+harness_platform_connector_jdbc: add `inputs` so the JDBC URL can reference per-instance values as `<+dbInstanceInputs.<name>>`
+```
+
+```release-note:enhancement
+harness_platform_db_instance: add `connector_inputs` to set values for the JDBC connector URL inputs
+```

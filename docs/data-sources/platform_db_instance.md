@@ -41,6 +41,7 @@ data "harness_platform_db_instance" "example" {
 - `branch` (String) The branch of changeSet repository
 - `commit_sha` (String) The commit SHA to pin the changelog to a specific revision. Mutually exclusive with branch and git_tag.
 - `connector` (String) The connector to database
+- `connector_inputs` (Map of String) Values for the inputs defined on the JDBC connector, keyed by input name. The connector URL references them as `<+dbInstanceInputs.<name>>`.
 - `context` (String) The liquibase context
 - `description` (String) Description of the resource.
 - `git_tag` (String) The git tag to pin the changelog to a specific tagged revision. Mutually exclusive with branch and commit_sha.

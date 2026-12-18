@@ -524,3 +524,97 @@ func testAccResourceConnectorJDBCKeyPairAuth(id string, name string) string {
 	}
 `, id, name)
 }
+
+func TestAccResourceConnectorJDBCInputs(t *testing.T) {
+
+	id := fmt.Sprintf("%s_%s", t.Name(), utils.RandStringBytes(5))
+	name := id
+	resourceName := "harness_platform_connector_jdbc.test"
+	url := "jdbc:postgresql://<+dbInstanceInputs.host>:5432/<+dbInstanceInputs.dbname>"
+
+	resource.UnitTest(t, resource.TestCase{
+		PreCheck:          func() { acctest.TestAccPreCheck(t) },
+		ProviderFactories: acctest.ProviderFactories,
+		ExternalProviders: map[string]resource.ExternalProvider{
+			"time": {},
+		},
+		CheckDestroy: testAccConnectorDestroy(resourceName),
+		Steps: []resource.TestStep{
+			{
+				Config: testAccResourceConnectorJDBCInputs(id, name, "postgres"),
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr(resourceName, "id", id),
+					resource.TestCheckResourceAttr(resourceName, "url", url),
+					resource.TestCheckResourceAttr(resourceName, "inputs.#", "2"),
+					resource.TestCheckTypeSetElemNestedAttrs(resourceName, "inputs.*", map[string]string{
+						"name":    "host",
+						"type":    "string",
+						"default": "",
+					}),
+					resource.TestCheckTypeSetElemNestedAttrs(resourceName, "inputs.*", map[string]string{
+						"name":    "dbname",
+						"type":    "string",
+						"default": "postgres",
+					}),
+				),
+			},
+			{
+				Config: testAccResourceConnectorJDBCInputs(id, name, "orders"),
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr(resourceName, "id", id),
+					resource.TestCheckResourceAttr(resourceName, "inputs.#", "2"),
+					resource.TestCheckTypeSetElemNestedAttrs(resourceName, "inputs.*", map[string]string{
+						"name":    "dbname",
+						"type":    "string",
+						"default": "orders",
+					}),
+				),
+			},
+			{
+				ResourceName:      resourceName,
+				ImportState:       true,
+				ImportStateVerify: true,
+			},
+		},
+	})
+}
+
+func testAccResourceConnectorJDBCInputs(id string, name string, dbnameDefault string) string {
+	return fmt.Sprintf(`
+	resource "harness_platform_secret_text" "test" {
+		identifier = "%[1]s"
+		name = "%[2]s"
+		description = "test"
+		tags = ["foo:bar"]
+
+		secret_manager_identifier = "harnessSecretManager"
+		value_type = "Inline"
+		value = "secret"
+	}
+
+	resource "harness_platform_connector_jdbc" "test" {
+		identifier = "%[1]s"
+		name = "%[2]s"
+		description = "test"
+		tags = ["foo:bar"]
+
+		url = "jdbc:postgresql://<+dbInstanceInputs.host>:5432/<+dbInstanceInputs.dbname>"
+		delegate_selectors = ["harness-delegate"]
+		inputs {
+			name = "host"
+		}
+		inputs {
+			name    = "dbname"
+			type    = "string"
+			default = "%[3]s"
+		}
+		credentials {
+			username_password {
+				username = "admin"
+				password_ref = "account.${harness_platform_secret_text.test.id}"
+			}
+		}
+		depends_on = [harness_platform_secret_text.test]
+	}
+`, id, name, dbnameDefault)
+}

@@ -61,6 +61,12 @@ func ResourceDBInstance() *schema.Resource {
 				Type:        schema.TypeMap,
 				Optional:    true,
 			},
+			"connector_inputs": {
+				Description: "Values for the inputs defined on the JDBC connector (`inputs` on `harness_platform_connector_jdbc`), keyed by input name. The connector URL references them as `<+dbInstanceInputs.<name>>`. Inputs not set here use the connector's default.",
+				Type:        schema.TypeMap,
+				Optional:    true,
+				Elem:        &schema.Schema{Type: schema.TypeString},
+			},
 		},
 	}
 
@@ -105,7 +111,7 @@ func resourceDBInstanceCreateOrUpdate(ctx context.Context, d *schema.ResourceDat
 		localVarOptionals := dbops.DatabaseSchemaApiV1UpdateProjDbSchemaInstanceOpts{
 			HarnessAccount: optional.NewString(meta.(*internal.Session).AccountId),
 		}
-		resp, httpResp, err = c.DatabaseSchemaApi.V1UpdateProjDbSchemaInstance(ctx, dbInstance, d.Get("org_id").(string), d.Get("project_id").(string), d.Get("schema").(string), d.Id(), &localVarOptionals)
+		resp, httpResp, err = c.DatabaseSchemaApi.V1UpdateProjDbSchemaInstance(ctx, buildDbInstanceUpdateBody(dbInstance, d.HasChange("connector_inputs")), d.Get("org_id").(string), d.Get("project_id").(string), d.Get("schema").(string), d.Id(), &localVarOptionals)
 	}
 
 	if err != nil {
@@ -157,7 +163,45 @@ func buildDbInstance(d *schema.ResourceData) *dbops.DbInstanceIn {
 		Connector:            d.Get("connector").(string),
 		Context:              d.Get("context").(string),
 		SubstituteProperties: substituteProperties,
+		ConnectorInputs:      expandConnectorInputs(d.Get("connector_inputs")),
 	}
+}
+
+// dbInstanceUpdateBody is the update request body. The service leaves connectorInputs untouched when the
+// field is omitted and clears it when it is `{}`, but DbInstanceIn drops an empty map (omitempty). The
+// pointer field here shadows the embedded one so an empty map can still be sent.
+type dbInstanceUpdateBody struct {
+	dbops.DbInstanceIn
+	ConnectorInputs *map[string]string `json:"connectorInputs,omitempty"`
+}
+
+// buildDbInstanceUpdateBody sends connectorInputs when it has values, and sends `{}` when the user removed
+// all of them, so the service clears the stored values instead of keeping them.
+func buildDbInstanceUpdateBody(dbInstance *dbops.DbInstanceIn, connectorInputsChanged bool) dbInstanceUpdateBody {
+	body := dbInstanceUpdateBody{DbInstanceIn: *dbInstance}
+	if len(dbInstance.ConnectorInputs) > 0 || connectorInputsChanged {
+		inputs := dbInstance.ConnectorInputs
+		if inputs == nil {
+			inputs = map[string]string{}
+		}
+		body.ConnectorInputs = &inputs
+	}
+	return body
+}
+
+// expandConnectorInputs returns nil when no connector inputs are configured.
+func expandConnectorInputs(raw interface{}) map[string]string {
+	inputs, ok := raw.(map[string]interface{})
+	if !ok || len(inputs) == 0 {
+		return nil
+	}
+	result := make(map[string]string, len(inputs))
+	for k, v := range inputs {
+		if strVal, isStr := v.(string); isStr {
+			result[k] = strVal
+		}
+	}
+	return result
 }
 
 func readDBInstance(d *schema.ResourceData, dbInstance *dbops.DbInstanceOut) {
@@ -172,4 +216,5 @@ func readDBInstance(d *schema.ResourceData, dbInstance *dbops.DbInstanceOut) {
 	d.Set("context", dbInstance.Context)
 
 	d.Set("substitute_properties", dbInstance.SubstituteProperties)
+	d.Set("connector_inputs", dbInstance.ConnectorInputs)
 }

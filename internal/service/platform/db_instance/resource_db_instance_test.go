@@ -628,3 +628,154 @@ func testAccResourceDBInstanceWithSubstituteProps(id string, name string) string
 		}
         `, id, name)
 }
+
+func TestAccResourceDBInstanceWithConnectorInputs(t *testing.T) {
+	name := t.Name()
+	id := fmt.Sprintf("%s_%s", name, utils.RandStringBytes(5))
+	resourceName := "harness_platform_db_instance.test"
+
+	resource.UnitTest(t, resource.TestCase{
+		PreCheck:          func() { acctest.TestAccPreCheck(t) },
+		ProviderFactories: acctest.ProviderFactories,
+		CheckDestroy:      testAccDBInstanceDestroy(resourceName),
+		Steps: []resource.TestStep{
+			{
+				Config: testAccResourceDBInstanceWithConnectorInputs(id, name, `
+			connector_inputs = {
+				host   = "db1.example.com"
+				dbname = "orders"
+			}`),
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr(resourceName, "id", id),
+					resource.TestCheckResourceAttr(resourceName, "connector_inputs.%", "2"),
+					resource.TestCheckResourceAttr(resourceName, "connector_inputs.host", "db1.example.com"),
+					resource.TestCheckResourceAttr(resourceName, "connector_inputs.dbname", "orders"),
+				),
+			},
+			{
+				Config: testAccResourceDBInstanceWithConnectorInputs(id, name, `
+			connector_inputs = {
+				host = "db2.example.com"
+			}`),
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr(resourceName, "id", id),
+					resource.TestCheckResourceAttr(resourceName, "connector_inputs.%", "1"),
+					resource.TestCheckResourceAttr(resourceName, "connector_inputs.host", "db2.example.com"),
+				),
+			},
+			{
+				ResourceName:      resourceName,
+				ImportState:       true,
+				ImportStateVerify: true,
+				ImportStateIdFunc: acctest.DBInstanceResourceImportStateIdFunc(resourceName),
+			},
+			{
+				// Removing connector_inputs clears the values stored on the instance.
+				Config: testAccResourceDBInstanceWithConnectorInputs(id, name, ""),
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr(resourceName, "id", id),
+					resource.TestCheckResourceAttr(resourceName, "connector_inputs.%", "0"),
+				),
+			},
+		},
+	})
+}
+
+// testAccResourceDBInstanceWithConnectorInputs creates a JDBC connector whose URL uses inputs, and a DB
+// instance that sets them through the given connector_inputs HCL (empty to leave it out). Both inputs have
+// defaults, so an instance without connector_inputs is still valid.
+func testAccResourceDBInstanceWithConnectorInputs(id string, name string, connectorInputs string) string {
+	return fmt.Sprintf(`
+		resource "harness_platform_organization" "test" {
+			identifier = "%[1]s"
+			name = "%[2]s"
+		}
+		resource "harness_platform_project" "test" {
+			identifier = "%[1]s"
+			name = "%[2]s"
+			org_id = harness_platform_organization.test.id
+			color = "#472848"
+			depends_on = [harness_platform_organization.test]
+		}
+		resource "harness_platform_connector_github" "test" {
+			identifier  = "%[1]s"
+			name        = "%[2]s"
+			description = "test"
+			tags        = ["foo:bar"]
+			org_id = harness_platform_project.test.org_id
+			project_id = harness_platform_project.test.id
+			url                = "https://github.com/account"
+			connection_type    = "Account"
+			validation_repo    = "some_repo"
+			delegate_selectors = ["harness-delegate"]
+			credentials {
+				http {
+				anonymous {}
+				}
+			}
+			depends_on = [harness_platform_project.test]
+		}
+        resource "harness_platform_db_schema" "test" {
+			identifier = "%[1]s"
+			org_id = harness_platform_project.test.org_id
+			project_id = harness_platform_project.test.id
+			name = "%[2]s"
+			tags = ["foo:bar", "bar:foo"]
+			schema_source {
+				connector = harness_platform_connector_github.test.id
+				repo = "TestRepo"
+				location = "db/example-changelog.yaml"
+			}
+			depends_on = [harness_platform_connector_github.test]
+        }
+
+		resource "harness_platform_secret_text" "test" {
+			identifier = "%[1]s"
+			name = "%[2]s"
+			description = "test"
+			org_id = harness_platform_project.test.org_id
+			project_id = harness_platform_project.test.id
+			tags = ["foo:bar"]
+			secret_manager_identifier = "harnessSecretManager"
+			value_type = "Inline"
+			value = "secret"
+		}
+
+		resource "harness_platform_connector_jdbc" "test" {
+			identifier = "%[1]sjdbc"
+			name = "%[2]sjdbc"
+			description = "test"
+			org_id = harness_platform_project.test.org_id
+			project_id = harness_platform_project.test.id
+			tags = ["foo:bar"]
+			url = "jdbc:postgresql://<+dbInstanceInputs.host>:5432/<+dbInstanceInputs.dbname>"
+			delegate_selectors = ["harness-delegate"]
+			inputs {
+				name    = "host"
+				default = "localhost"
+			}
+			inputs {
+				name    = "dbname"
+				default = "postgres"
+			}
+			credentials {
+				username_password {
+					username = "admin"
+					password_ref = harness_platform_secret_text.test.id
+				}
+			}
+		}
+        resource "harness_platform_db_instance" "test" {
+			identifier = "%[1]s"
+			org_id = harness_platform_project.test.org_id
+			project_id = harness_platform_project.test.id
+			name = "%[2]s"
+			tags = ["foo:bar", "bar:foo"]
+			branch = "main"
+			connector = harness_platform_connector_jdbc.test.id
+			schema = harness_platform_db_schema.test.id
+			%[3]s
+			depends_on = [harness_platform_db_schema.test]
+		}
+        `, id, name, connectorInputs)
+}

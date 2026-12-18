@@ -22,6 +22,30 @@ func DatasourceConnectorJDBC() *schema.Resource {
 				Computed:    true,
 				Elem:        &schema.Schema{Type: schema.TypeString},
 			},
+			"inputs": {
+				Description: "Inputs that the URL can reference as `<+dbInstanceInputs.<name>>`.",
+				Type:        schema.TypeSet,
+				Computed:    true,
+				Elem: &schema.Resource{
+					Schema: map[string]*schema.Schema{
+						"name": {
+							Description: "Name of the input, referenced in the URL as `<+dbInstanceInputs.<name>>`.",
+							Type:        schema.TypeString,
+							Computed:    true,
+						},
+						"type": {
+							Description: "Type of the input.",
+							Type:        schema.TypeString,
+							Computed:    true,
+						},
+						"default": {
+							Description: "Default value used when a database instance does not set this input.",
+							Type:        schema.TypeString,
+							Computed:    true,
+						},
+					},
+				},
+			},
 			"credentials": {
 				Description: "The credentials to use for the database server.",
 				Type:        schema.TypeList,
