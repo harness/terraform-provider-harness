@@ -14,43 +14,40 @@ const (
 	maxPages     = int32(1000)
 )
 
-// List all workspaces across pages.
-func findWorkspaces(ctx context.Context, orgID, projectID, accountID string, workspace *nextgen.WorkspacesApiService, searchTerm string, limit int32) ([]nextgen.IacmWorkspaceResourceSummary, *http.Response, error) {
-	if limit <= 0 {
-		limit = defaultLimit
+type workspaceFilters struct {
+	searchTerm string
+	tags       []string
+	statuses   []string
+}
+
+// List all workspaces across pages using the same filters on every request.
+func findWorkspaces(ctx context.Context, orgID, projectID, accountID string, workspace *nextgen.WorkspacesApiService, filters workspaceFilters) ([]nextgen.IacmWorkspaceResourceSummary, *http.Response, error) {
+	opts := &nextgen.WorkspacesApiWorkspacesListWorkspacesOpts{Limit: optional.NewInt32(defaultLimit)}
+	if filters.searchTerm != "" {
+		opts.SearchTerm = optional.NewString(filters.searchTerm)
+	}
+	if len(filters.tags) > 0 {
+		opts.Tags = optional.NewInterface(filters.tags)
+	}
+	if len(filters.statuses) > 0 {
+		opts.Status = optional.NewInterface(filters.statuses)
 	}
 
-	page := int32(1)
-	var (
-		all      []nextgen.IacmWorkspaceResourceSummary
-		httpResp *http.Response
-	)
-
-	for {
-		opts := &nextgen.WorkspacesApiWorkspacesListWorkspacesOpts{
-			Limit: optional.NewInt32(limit),
-			Page:  optional.NewInt32(page),
-		}
-		if searchTerm != "" {
-			opts.SearchTerm = optional.NewString(searchTerm)
-		}
-
+	var all []nextgen.IacmWorkspaceResourceSummary
+	for page := int32(1); ; page++ {
+		opts.Page = optional.NewInt32(page)
 		workspaces, resp, err := workspace.WorkspacesListWorkspaces(ctx, orgID, projectID, accountID, opts)
-		httpResp = resp
 		if err != nil {
-			return nil, httpResp, fmt.Errorf("list workspaces page %d: %w", page, err)
+			return nil, resp, fmt.Errorf("list workspaces page %d: %w", page, err)
 		}
 		all = append(all, workspaces...)
 
-		if len(workspaces) < int(limit) {
-			break
+		if len(workspaces) < int(defaultLimit) {
+			return all, resp, nil
 		}
 
-		page++
-
-		if page > maxPages {
-			return nil, httpResp, fmt.Errorf("list workspaces exceeded max pages (%d)", maxPages)
+		if page >= maxPages {
+			return nil, resp, fmt.Errorf("list workspaces exceeded max pages (%d)", maxPages)
 		}
 	}
-	return all, httpResp, nil
 }

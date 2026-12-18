@@ -3,9 +3,11 @@ package workspace
 import (
 	"context"
 	"fmt"
+	"net/url"
 
 	"github.com/harness/terraform-provider-harness/helpers"
 	"github.com/harness/terraform-provider-harness/internal"
+	"github.com/harness/terraform-provider-harness/internal/utils"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/diag"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 )
@@ -30,9 +32,21 @@ func DataSourceWorkspaces() *schema.Resource {
 				Required:    true,
 			},
 			"search_term": {
-				Description: "Filter results by partial name match when listing workspaces.",
+				Description: "Filter workspaces by a case-insensitive partial match on the workspace name or identifier.",
 				Type:        schema.TypeString,
 				Optional:    true,
+			},
+			"tags": {
+				Description: "Match any listed tag. Use a bare key (e.g. `team`) for any value or `key:value` (e.g. `env:prod`) for an exact, case-sensitive value.",
+				Type:        schema.TypeList,
+				Optional:    true,
+				Elem:        &schema.Schema{Type: schema.TypeString},
+			},
+			"status": {
+				Description: "Match any listed workspace status, such as `active`, `inactive`, `drifted` or `apply_needed`. When combined with tags or search_term, all filter groups must match.",
+				Type:        schema.TypeList,
+				Optional:    true,
+				Elem:        &schema.Schema{Type: schema.TypeString},
 			},
 			"identifiers": {
 				Description: "List of workspace identifiers matching the filters.",
@@ -74,6 +88,12 @@ func DataSourceWorkspaces() *schema.Resource {
 							Type:     schema.TypeString,
 							Computed: true,
 						},
+						"tags": {
+							Description: "Tags associated with the workspace.",
+							Type:        schema.TypeMap,
+							Computed:    true,
+							Elem:        &schema.Schema{Type: schema.TypeString},
+						},
 						"created": {
 							Type:     schema.TypeInt,
 							Computed: true,
@@ -94,13 +114,13 @@ func dataSourceWorkspacesRead(ctx context.Context, d *schema.ResourceData, meta 
 
 	orgID := d.Get("org_id").(string)
 	projectID := d.Get("project_id").(string)
-	searchTerm := d.Get("search_term").(string)
-	limit := int32(defaultLimit)
-	if v, ok := d.GetOk("limit"); ok {
-		limit = int32(v.(int))
+	filters := workspaceFilters{
+		searchTerm: d.Get("search_term").(string),
+		tags:       utils.InterfaceSliceToStringSlice(d.Get("tags").([]interface{})),
+		statuses:   utils.InterfaceSliceToStringSlice(d.Get("status").([]interface{})),
 	}
 
-	workspaces, httpResp, err := findWorkspaces(ctx, orgID, projectID, c.AccountId, c.WorkspaceApi, searchTerm, limit)
+	workspaces, httpResp, err := findWorkspaces(ctx, orgID, projectID, c.AccountId, c.WorkspaceApi, filters)
 	if err != nil {
 		return helpers.HandleApiError(err, d, httpResp)
 	}
@@ -120,15 +140,25 @@ func dataSourceWorkspacesRead(ctx context.Context, d *schema.ResourceData, meta 
 			"project_id":  ws.Project,
 			"description": ws.Description,
 			"status":      ws.Status,
+			"tags":        ws.Tags,
 			"created":     ws.Created,
 			"updated":     ws.Updated,
 		})
 	}
 
-	// synthetic ID so repeated calls with same filters are stable
-	d.SetId(fmt.Sprintf("%s/%s/%s", orgID, projectID, searchTerm))
-	d.Set("identifiers", identifiers)
-	d.Set("workspaces", items)
+	if err := d.Set("identifiers", identifiers); err != nil {
+		return diag.FromErr(err)
+	}
+	if err := d.Set("workspaces", items); err != nil {
+		return diag.FromErr(err)
+	}
 
+	// Preserve existing IDs for callers using only search_term.
+	id := fmt.Sprintf("%s/%s/%s", orgID, projectID, filters.searchTerm)
+	if len(filters.tags) > 0 || len(filters.statuses) > 0 {
+		query := url.Values{"tags": filters.tags, "status": filters.statuses}
+		id = fmt.Sprintf("%s/%s/%s?%s", orgID, projectID, url.PathEscape(filters.searchTerm), query.Encode())
+	}
+	d.SetId(id)
 	return nil
 }
