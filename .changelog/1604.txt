@@ -1,0 +1,3 @@
+```release-note:bug
+resource/harness_fme_api_key: The resource now uses the FME v4 SDK API keys API, so `id` and `key_id` are `org/project/environment/name` and no longer hold the SDK credential. Existing state is migrated on refresh. Resources that reference `id` or `key_id` show a one-time update on the first plan after upgrade. The credential is still stored in state in `api_key` (sensitive).
+```
