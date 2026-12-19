@@ -37,7 +37,7 @@ func fmeImportStateIDOrgProjectThird(resourceName, thirdAttr string) resource.Im
 	}
 }
 
-// fmeImportStateIDApiKey builds org_id/project_id/environment_id/api_key_type/name/key_id for harness_fme_api_key import.
+// fmeImportStateIDApiKey builds org_id/project_id/environment_id/name for harness_fme_api_key import.
 func fmeImportStateIDApiKey(resourceName string) resource.ImportStateIdFunc {
 	return func(s *terraform.State) (string, error) {
 		rs, ok := s.RootModule().Resources[resourceName]
@@ -46,11 +46,11 @@ func fmeImportStateIDApiKey(resourceName string) resource.ImportStateIdFunc {
 		}
 		a := rs.Primary.Attributes
 		org, proj := a["org_id"], a["project_id"]
-		env, typ, name, keyID := a["environment_id"], a["api_key_type"], a["name"], a["key_id"]
-		if org == "" || proj == "" || env == "" || typ == "" || name == "" || keyID == "" {
-			return "", fmt.Errorf("missing api key import id parts: org=%q proj=%q env=%q type=%q name=%q key_id=%q", org, proj, env, typ, name, keyID)
+		env, name := a["environment_id"], a["name"]
+		if org == "" || proj == "" || env == "" || name == "" {
+			return "", fmt.Errorf("missing api key import id parts: org=%q proj=%q env=%q name=%q", org, proj, env, name)
 		}
-		return fmt.Sprintf("%s/%s/%s/%s/%s/%s", org, proj, env, typ, name, keyID), nil
+		return fmt.Sprintf("%s/%s/%s/%s", org, proj, env, name), nil
 	}
 }
 

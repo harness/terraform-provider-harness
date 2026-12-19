@@ -3,12 +3,12 @@
 page_title: "harness_fme_api_key Resource - terraform-provider-harness"
 subcategory: "Next Gen"
 description: |-
-  Create and delete a Harness FME (Split) API key. Only server_side and client_side keys are supported. The raw key value is only available immediately after create. Split may omit id on create and only return key; the provider then uses that value as id and for delete. Import id format: org_id/project_id/<id_or_key_from_Split> when the Admin API returns key metadata on GET, or org_id/project_id/environment_id/api_key_type/name/key_id (six segments; name must not contain /).
+  Create and delete a Harness FME SDK API key through the FME v4 SDK API keys API. Only server_side and client_side keys are supported. The raw key value is only available immediately after create, in the sensitive api_key attribute. The resource id is org_id/project_id/environment_id/name and never contains the credential. Keys are deleted by name. Names are unique per account and must not contain %, / or \. Import id format: org_id/project_id/environment_id/name. The legacy formats org_id/project_id/<key> and org_id/project_id/environment_id/api_key_type/name/key_id are still accepted, but the key segment is ignored and the id is rewritten to the name-based format. An imported key has no api_key value, because the credential cannot be read back.
 ---
 
 # harness_fme_api_key (Resource)
 
-Create and delete a Harness FME (Split) API key. Only `server_side` and `client_side` keys are supported. The raw key value is only available immediately after create. Split may omit `id` on create and only return `key`; the provider then uses that value as `id` and for delete. Import id format: `org_id/project_id/<id_or_key_from_Split>` when the Admin API returns key metadata on GET, or `org_id/project_id/environment_id/api_key_type/name/key_id` (six segments; `name` must not contain `/`).
+Create and delete a Harness FME SDK API key through the FME v4 SDK API keys API. Only `server_side` and `client_side` keys are supported. The raw key value is only available immediately after create, in the sensitive `api_key` attribute. The resource `id` is `org_id/project_id/environment_id/name` and never contains the credential. Keys are deleted by name. Names are unique per account and must not contain `%`, `/` or `\`. Import id format: `org_id/project_id/environment_id/name`. The legacy formats `org_id/project_id/<key>` and `org_id/project_id/environment_id/api_key_type/name/key_id` are still accepted, but the key segment is ignored and the id is rewritten to the name-based format. An imported key has no `api_key` value, because the credential cannot be read back.
 
 
 
@@ -27,4 +27,4 @@ Create and delete a Harness FME (Split) API key. Only `server_side` and `client_
 
 - `api_key` (String, Sensitive) The secret API key value (only set on initial create).
 - `id` (String) The ID of this resource.
-- `key_id` (String, Sensitive) Identifier used with the Split delete API (same as `id`). When the create response includes `id`, that is used; otherwise the returned `key` value, which is a live SDK credential. Marked sensitive so it is redacted from plan and apply output; it is still stored in Terraform state, so protect state files.
+- `key_id` (String, Sensitive) Same as `id`: `org_id/project_id/environment_id/name`. Earlier provider versions stored the live SDK credential here; state from those versions is rewritten to this non-secret value on the next refresh. Still marked sensitive for backward compatibility. The `api_key` attribute continues to hold the credential in state, so protect state files.

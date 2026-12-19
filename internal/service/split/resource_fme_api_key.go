@@ -18,7 +18,7 @@ import (
 // ResourceFMEApiKey creates and deletes a Split API key (server-side or client-side only).
 func ResourceFMEApiKey() *schema.Resource {
 	return &schema.Resource{
-		Description: "Create and delete a Harness FME (Split) API key. Only `server_side` and `client_side` keys are supported. The raw key value is only available immediately after create. Split may omit `id` on create and only return `key`; the provider then uses that value as `id` and for delete. Import id format: `org_id/project_id/<id_or_key_from_Split>` when the Admin API returns key metadata on GET, or `org_id/project_id/environment_id/api_key_type/name/key_id` (six segments; `name` must not contain `/`).",
+		Description: "Create and delete a Harness FME SDK API key through the FME v4 SDK API keys API. Only `server_side` and `client_side` keys are supported. The raw key value is only available immediately after create, in the sensitive `api_key` attribute. The resource `id` is `org_id/project_id/environment_id/name` and never contains the credential. Keys are deleted by name. Names are unique per account and must not contain `%`, `/` or `\\`. Import id format: `org_id/project_id/environment_id/name`. The legacy formats `org_id/project_id/<key>` and `org_id/project_id/environment_id/api_key_type/name/key_id` are still accepted, but the key segment is ignored and the id is rewritten to the name-based format. An imported key has no `api_key` value, because the credential cannot be read back.",
 
 		CreateContext: resourceFMEApiKeyCreate,
 		ReadContext:   resourceFMEApiKeyRead,
@@ -70,7 +70,7 @@ func ResourceFMEApiKey() *schema.Resource {
 				Sensitive:   true,
 			},
 			"key_id": {
-				Description: "Identifier used with the Split delete API (same as `id`). When the create response includes `id`, that is used; otherwise the returned `key` value, which is a live SDK credential. Marked sensitive so it is redacted from plan and apply output; it is still stored in Terraform state, so protect state files.",
+				Description: "Same as `id`: `org_id/project_id/environment_id/name`. Earlier provider versions stored the live SDK credential here; state from those versions is rewritten to this non-secret value on the next refresh. Still marked sensitive for backward compatibility. The `api_key` attribute continues to hold the credential in state, so protect state files.",
 				Type:        schema.TypeString,
 				Computed:    true,
 				Sensitive:   true,
@@ -87,6 +87,20 @@ func resourceFMEApiKeyImport(ctx context.Context, d *schema.ResourceData, meta i
 	parts := strings.Split(d.Id(), "/")
 	var orgID, projectID, keyID, envID, apiKeyType, name string
 	switch len(parts) {
+	case 4:
+		scope, keyName, ok := parseFMEAPIKeyID(d.Id())
+		if !ok {
+			return nil, fmt.Errorf("harness_fme_api_key import id must be org_id/project_id/environment_id/name with no empty segment (got %q)", d.Id())
+		}
+		found, err := v4FindAPIKey(ctx, client, scope, keyName)
+		if err != nil {
+			return nil, err
+		}
+		if found == nil {
+			return nil, fmt.Errorf("cannot import harness_fme_api_key %q: no SDK API key with that name in environment %q", keyName, scope.EnvironmentID)
+		}
+		orgID, projectID, envID, name = scope.OrgID, scope.ProjectID, scope.EnvironmentID, keyName
+		apiKeyType = strings.ToLower(found.Type)
 	case 3:
 		var err error
 		orgID, projectID, keyID, err = ParseImportID3(d.Id())
@@ -135,8 +149,11 @@ func resourceFMEApiKeyImport(ctx context.Context, d *schema.ResourceData, meta i
 	if err := d.Set("name", name); err != nil {
 		return nil, err
 	}
-	d.SetId(keyID)
-	if err := d.Set("key_id", keyID); err != nil {
+	// keyID (3 and 6 segment formats) may be a live credential and is intentionally not kept.
+	_ = keyID
+	id := buildFMEAPIKeyID(fmeAPIKeyScope{OrgID: orgID, ProjectID: projectID, EnvironmentID: envID}, name)
+	d.SetId(id)
+	if err := d.Set("key_id", id); err != nil {
 		return nil, err
 	}
 	return []*schema.ResourceData{d}, nil
@@ -200,65 +217,63 @@ func parseSplitAPIKeyMetadataJSON(body []byte) (name, apiKeyType, envID string, 
 	return payload.Name, kt, env, true, nil
 }
 
+func fmeAPIKeyScopeFromSchema(d *schema.ResourceData) fmeAPIKeyScope {
+	return fmeAPIKeyScope{
+		OrgID:         d.Get("org_id").(string),
+		ProjectID:     d.Get("project_id").(string),
+		EnvironmentID: d.Get("environment_id").(string),
+	}
+}
+
 func resourceFMEApiKeyCreate(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
 	client, diags := SplitClientFromMeta(ctx, meta)
 	if diags.HasError() {
 		return diags
 	}
-	wsID, diags := ResolveWorkspaceIDFromSchema(ctx, d, meta)
-	if diags.HasError() {
-		return diags
+	name := d.Get("name").(string)
+	if err := validateFMEAPIKeyName(name); err != nil {
+		return diag.FromErr(err)
 	}
-	req := splitsdk.KeyRequest{
-		Name:    d.Get("name").(string),
-		KeyType: d.Get("api_key_type").(string),
-		Workspace: &splitsdk.KeyWorkspaceRequest{
-			Type: "workspace",
-			Id:   wsID,
-		},
-		Environments: []splitsdk.KeyEnvironmentRequest{
-			{Type: "environment", Id: d.Get("environment_id").(string)},
-		},
-	}
-	resp, err := client.ApiKeys.Create(req)
+	scope := fmeAPIKeyScopeFromSchema(d)
+	key, err := v4CreateAPIKey(ctx, client, scope, name, d.Get("api_key_type").(string))
 	if err != nil {
 		return diag.FromErr(err)
 	}
-	splitKeyID := splitAPIKeyResourceID(resp)
-	if splitKeyID == "" {
-		return diag.Errorf("api key create returned success but empty id and key (debug: go run ./examples/split_debug_api_key -org-id=... -project-id=... -environment-id=... -name=unique_name)")
-	}
-	d.SetId(splitKeyID)
-	if err := d.Set("key_id", splitKeyID); err != nil {
+	// The id is name-based and non-secret. The credential is only stored in the sensitive api_key attribute.
+	id := buildFMEAPIKeyID(scope, name)
+	d.SetId(id)
+	if err := d.Set("key_id", id); err != nil {
 		return diag.FromErr(err)
 	}
-	if err := d.Set("api_key", resp.Key); err != nil {
-		return diag.FromErr(err)
-	}
-	return resourceFMEApiKeyRead(ctx, d, meta)
-}
-
-func resourceFMEApiKeyRead(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
-	_, diags := SplitClientFromMeta(ctx, meta)
-	if diags.HasError() {
-		return diags
-	}
-	if err := d.Set("key_id", d.Id()); err != nil {
+	if err := d.Set("api_key", key); err != nil {
 		return diag.FromErr(err)
 	}
 	return nil
 }
 
-// splitAPIKeyResourceID picks the Terraform resource id and Split DELETE path segment.
-// Production create responses often omit JSON "id" but include "key" (harness-go-sdk KeyResponse still fills Key).
-func splitAPIKeyResourceID(resp *splitsdk.KeyResponse) string {
-	if resp == nil {
-		return ""
+func resourceFMEApiKeyRead(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
+	client, diags := SplitClientFromMeta(ctx, meta)
+	if diags.HasError() {
+		return diags
 	}
-	if resp.Id != "" {
-		return resp.Id
+	scope := fmeAPIKeyScopeFromSchema(d)
+	name := d.Get("name").(string)
+	found, err := v4FindAPIKey(ctx, client, scope, name)
+	if err != nil {
+		return diag.FromErr(err)
 	}
-	return resp.Key
+	if found == nil {
+		d.SetId("")
+		return nil
+	}
+	// State written by earlier provider versions has the live credential as the id and key_id.
+	// Both are rebuilt from non-secret attributes, so the next refresh replaces them.
+	id := buildFMEAPIKeyID(scope, name)
+	d.SetId(id)
+	if err := d.Set("key_id", id); err != nil {
+		return diag.FromErr(err)
+	}
+	return nil
 }
 
 func resourceFMEApiKeyDelete(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
@@ -266,7 +281,7 @@ func resourceFMEApiKeyDelete(ctx context.Context, d *schema.ResourceData, meta i
 	if diags.HasError() {
 		return diags
 	}
-	if err := client.ApiKeys.Delete(d.Id()); err != nil {
+	if err := v4DeleteAPIKey(ctx, client, fmeAPIKeyScopeFromSchema(d), d.Get("name").(string)); err != nil {
 		return diag.FromErr(fmt.Errorf("api key delete: %w", err))
 	}
 	return nil
