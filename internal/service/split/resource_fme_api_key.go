@@ -18,7 +18,7 @@ import (
 // ResourceFMEApiKey creates and deletes a Split API key (server-side or client-side only).
 func ResourceFMEApiKey() *schema.Resource {
 	return &schema.Resource{
-		Description: "Create and delete a Harness FME SDK API key through the FME v4 SDK API keys API. Only `server_side` and `client_side` keys are supported. The raw key value is only available immediately after create, in the sensitive `api_key` attribute. The resource `id` is `org_id/project_id/environment_id/name` and never contains the credential. Keys are deleted by name. Names are unique per account and must not contain `%`, `/` or `\\`. Import id format: `org_id/project_id/environment_id/name`. The legacy formats `org_id/project_id/<key>` and `org_id/project_id/environment_id/api_key_type/name/key_id` are still accepted, but the key segment is ignored and the id is rewritten to the name-based format. An imported key has no `api_key` value, because the credential cannot be read back.",
+		Description: "Create and delete a Harness FME SDK API key through the FME v4 SDK API keys API. Only `server_side` and `client_side` keys are supported. The raw key value is only available immediately after create, in the sensitive `api_key` attribute. The resource `id` is `org_id/project_id/environment_id/name` and never contains the credential. Keys are deleted by name. Names are unique per account and must not contain `%`, `/` or `\\`. Import id format: `org_id/project_id/environment_id/name`. The legacy formats `org_id/project_id/<key>` and `org_id/project_id/environment_id/api_key_type/name/key_id` are still accepted and rewritten to the name-based format. Three-segment ids use the key to read legacy metadata. Six-segment ids ignore the final `key_id` segment. An imported key has no `api_key` value, because the credential cannot be read back.",
 
 		CreateContext: resourceFMEApiKeyCreate,
 		ReadContext:   resourceFMEApiKeyRead,
@@ -127,7 +127,7 @@ func resourceFMEApiKeyImport(ctx context.Context, d *schema.ResourceData, meta i
 		}
 	default:
 		return nil, fmt.Errorf(
-			"harness_fme_api_key import id must be org_id/project_id/key_id or org_id/project_id/environment_id/api_key_type/name/key_id (got %d segments)",
+			"harness_fme_api_key import id must be org_id/project_id/environment_id/name, legacy org_id/project_id/key_id, or legacy org_id/project_id/environment_id/api_key_type/name/key_id (got %d segments)",
 			len(parts),
 		)
 	}
