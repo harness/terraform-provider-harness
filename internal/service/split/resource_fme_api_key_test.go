@@ -7,6 +7,7 @@ import (
 	"github.com/harness/harness-go-sdk/harness/utils"
 	"github.com/harness/terraform-provider-harness/internal/acctest"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/resource"
+	"github.com/stretchr/testify/require"
 )
 
 // TestAccResourceFMEApiKey_basic creates a real server-side API key in Split (destroyed at end of test).
@@ -18,10 +19,12 @@ func TestAccResourceFMEApiKey_basic(t *testing.T) {
 	envName := "tf" + testAccFMEAlphanum(10)
 	keyName := "tf_acc_key_" + testAccFMEAlphanum(8)
 	res := "harness_fme_api_key.test"
+	var environmentID string
 
 	resource.UnitTest(t, resource.TestCase{
 		PreCheck:          func() { acctest.TestAccPreCheck(t) },
 		ProviderFactories: acctest.ProviderFactories,
+		CheckDestroy:      testAccFMEAPIKeyCheckDestroy(id, id, &environmentID, keyName),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccResourceFMEApiKey(id, envName, keyName, "server_side"),
@@ -30,6 +33,7 @@ func TestAccResourceFMEApiKey_basic(t *testing.T) {
 					resource.TestCheckResourceAttr(res, "api_key_type", "server_side"),
 					resource.TestCheckResourceAttrSet(res, "key_id"),
 					resource.TestCheckResourceAttrSet(res, "api_key"),
+					testAccFMECaptureAttr(res, "environment_id", &environmentID),
 				),
 			},
 			{
@@ -73,6 +77,52 @@ func testAccResourceFMEApiKey(id, envName, keyName, apiKeyType string) string {
 	`, id, envName, keyName, apiKeyType)
 }
 
+// TestAccResourceFMEApiKey_destroyedOutOfBand verifies that refresh notices an API-side delete and apply recreates the key.
+func TestAccResourceFMEApiKey_destroyedOutOfBand(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping FME API key drift acceptance test in short mode")
+	}
+	id := fmt.Sprintf("%s_%s", t.Name(), utils.RandStringBytes(6))
+	envName := "tf" + testAccFMEAlphanum(10)
+	keyName := "tf_drift_key_" + testAccFMEAlphanum(8)
+	res := "harness_fme_api_key.test"
+	cfg := testAccResourceFMEApiKey(id, envName, keyName, "server_side")
+	var environmentID string
+
+	resource.UnitTest(t, resource.TestCase{
+		PreCheck:          func() { acctest.TestAccPreCheck(t) },
+		ProviderFactories: acctest.ProviderFactories,
+		CheckDestroy:      testAccFMEAPIKeyCheckDestroy(id, id, &environmentID, keyName),
+		Steps: []resource.TestStep{
+			{
+				Config: cfg,
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr(res, "name", keyName),
+					resource.TestCheckResourceAttrSet(res, "api_key"),
+					testAccFMECaptureAttr(res, "environment_id", &environmentID),
+				),
+			},
+			{
+				PreConfig: func() {
+					acctest.TestAccConfigureProvider()
+					require.NotEmpty(t, environmentID)
+					require.NoError(t, fmeDeleteAPIKeyOutOfBand(id, id, environmentID, keyName))
+				},
+				Config:             cfg,
+				PlanOnly:           true,
+				ExpectNonEmptyPlan: true,
+			},
+			{
+				Config: cfg,
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr(res, "name", keyName),
+					resource.TestCheckResourceAttrSet(res, "api_key"),
+				),
+			},
+		},
+	})
+}
+
 // TestAccResourceFMEApiKey_clientSide exercises client_side key create, import, and destroy.
 func TestAccResourceFMEApiKey_clientSide(t *testing.T) {
 	if testing.Short() {
@@ -82,10 +132,12 @@ func TestAccResourceFMEApiKey_clientSide(t *testing.T) {
 	envName := "tf" + testAccFMEAlphanum(10)
 	keyName := "tf_acc_cs_key_" + testAccFMEAlphanum(8)
 	res := "harness_fme_api_key.test"
+	var environmentID string
 
 	resource.UnitTest(t, resource.TestCase{
 		PreCheck:          func() { acctest.TestAccPreCheck(t) },
 		ProviderFactories: acctest.ProviderFactories,
+		CheckDestroy:      testAccFMEAPIKeyCheckDestroy(id, id, &environmentID, keyName),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccResourceFMEApiKey(id, envName, keyName, "client_side"),
@@ -94,6 +146,7 @@ func TestAccResourceFMEApiKey_clientSide(t *testing.T) {
 					resource.TestCheckResourceAttr(res, "api_key_type", "client_side"),
 					resource.TestCheckResourceAttrSet(res, "key_id"),
 					resource.TestCheckResourceAttrSet(res, "api_key"),
+					testAccFMECaptureAttr(res, "environment_id", &environmentID),
 				),
 			},
 			{

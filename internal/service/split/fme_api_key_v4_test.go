@@ -3,10 +3,13 @@ package split
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	splitsdk "github.com/harness/harness-go-sdk/harness/split"
@@ -72,6 +75,9 @@ func newFakeV4Server(t *testing.T) (*fakeV4Server, *splitsdk.APIClient) {
 		w.Header().Set("Content-Type", "application/json")
 		switch {
 		case r.Method == http.MethodPost && r.URL.Path == sdkAPIKeysV4Path:
+			if got := r.Header.Get("Content-Type"); got != "application/json" {
+				t.Errorf("create Content-Type=%q, want application/json", got)
+			}
 			var body struct{ Name, Type string }
 			_ = json.NewDecoder(r.Body).Decode(&body)
 			if _, dup := f.keys[body.Name]; dup {
@@ -237,5 +243,231 @@ func TestFMEAPIKeyCreateRejectsInvalidName(t *testing.T) {
 	})
 	if diags := resourceFMEApiKeyCreate(context.Background(), d, meta); !diags.HasError() {
 		t.Fatal("expected an error for a name containing '/'")
+	}
+}
+
+func newFMEAPIKeyTestClient(t *testing.T, handler http.Handler) *splitsdk.APIClient {
+	t.Helper()
+	srv := httptest.NewServer(handler)
+	t.Cleanup(srv.Close)
+	cfg := splitsdk.NewDefaultConfiguration()
+	cfg.BasePath = srv.URL
+	cfg.AccountId = "acct-1"
+	return splitsdk.NewAPIClient(cfg)
+}
+
+func checkFMEAPIKeyImport(t *testing.T, client *splitsdk.APIClient, importID, wantType string) {
+	t.Helper()
+	d := schema.TestResourceDataRaw(t, ResourceFMEApiKey().Schema, map[string]interface{}{})
+	d.SetId(importID)
+	imported, err := resourceFMEApiKeyImport(context.Background(), d, fakeSessionWithSplitClient(t, client))
+	if err != nil {
+		t.Fatalf("import: %v", err)
+	}
+	if len(imported) != 1 || imported[0] != d {
+		t.Fatalf("expected the imported resource data, got %v", imported)
+	}
+	if d.Id() != "org/proj/env-1/k1" || d.Get("key_id") != "org/proj/env-1/k1" {
+		t.Fatalf("id=%q key_id=%q", d.Id(), d.Get("key_id"))
+	}
+	if d.Get("org_id") != "org" || d.Get("project_id") != "proj" || d.Get("environment_id") != "env-1" {
+		t.Fatalf("scope was not imported: org=%q project=%q env=%q", d.Get("org_id"), d.Get("project_id"), d.Get("environment_id"))
+	}
+	if d.Get("name") != "k1" || d.Get("api_key_type") != wantType {
+		t.Fatalf("name=%q type=%q, want k1/%s", d.Get("name"), d.Get("api_key_type"), wantType)
+	}
+}
+
+func TestFMEAPIKeyImportFormats(t *testing.T) {
+	t.Run("name based", func(t *testing.T) {
+		f, client := newFakeV4Server(t)
+		f.keys["k1"] = "SERVER_SIDE"
+		checkFMEAPIKeyImport(t, client, "org/proj/env-1/k1", "server_side")
+	})
+
+	t.Run("legacy six segment", func(t *testing.T) {
+		client := newFMEAPIKeyTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			t.Errorf("six-segment import must not require an API request: %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusInternalServerError)
+		}))
+		checkFMEAPIKeyImport(t, client, "org/proj/env-1/client_side/k1/legacy-credential", "client_side")
+	})
+
+	t.Run("legacy three segment", func(t *testing.T) {
+		client := newFMEAPIKeyTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodGet || r.URL.Path != splitAPIKeysPath+"/legacy-credential" {
+				t.Errorf("unexpected metadata request: %s %s", r.Method, r.URL.Path)
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"name":"k1","apiKeyType":"server_side","environments":[{"id":"env-1"}]}`))
+		}))
+		checkFMEAPIKeyImport(t, client, "org/proj/legacy-credential", "server_side")
+	})
+}
+
+func TestFMEAPIKeyImportErrors(t *testing.T) {
+	tests := []struct {
+		name           string
+		id             string
+		metadataStatus int
+		want           string
+	}{
+		{name: "wrong segment count", id: "org/proj", want: "got 2 segments"},
+		{name: "empty name based segment", id: "org/proj/env-1/", want: "with no empty segment"},
+		{name: "name not found", id: "org/proj/env-1/missing", want: "no SDK API key with that name"},
+		{name: "invalid legacy type", id: "org/proj/env-1/admin/k1/legacy-credential", want: "api_key_type must be server_side or client_side"},
+		{name: "legacy metadata unavailable", id: "org/proj/legacy-credential", metadataStatus: http.StatusNotFound, want: "could not read key metadata"},
+		{name: "legacy metadata API error", id: "org/proj/legacy-credential", metadataStatus: http.StatusBadRequest, want: "api key metadata: 400"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			client := newFMEAPIKeyTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				if r.URL.Path == sdkAPIKeysV4Path {
+					_, _ = w.Write([]byte(`{"data":[],"limit":100,"offset":0,"totalCount":0}`))
+					return
+				}
+				status := tc.metadataStatus
+				if status == 0 {
+					status = http.StatusNotFound
+				}
+				w.WriteHeader(status)
+				_, _ = w.Write([]byte(`{"detail":"metadata unavailable"}`))
+			}))
+			d := schema.TestResourceDataRaw(t, ResourceFMEApiKey().Schema, map[string]interface{}{})
+			d.SetId(tc.id)
+			_, err := resourceFMEApiKeyImport(context.Background(), d, fakeSessionWithSplitClient(t, client))
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("error=%v, want substring %q", err, tc.want)
+			}
+		})
+	}
+}
+
+func TestParseSplitAPIKeyMetadataJSONMalformed(t *testing.T) {
+	_, _, _, ok, err := parseSplitAPIKeyMetadataJSON([]byte(`{`))
+	if err == nil || ok {
+		t.Fatalf("malformed metadata: ok=%v err=%v, want a decode error", ok, err)
+	}
+}
+
+func callV4APIKeyOperation(ctx context.Context, client *splitsdk.APIClient, scope fmeAPIKeyScope, operation string) error {
+	switch operation {
+	case "create":
+		_, err := v4CreateAPIKey(ctx, client, scope, "k1", "server_side")
+		return err
+	case "list":
+		_, err := v4FindAPIKey(ctx, client, scope, "k1")
+		return err
+	case "delete":
+		return v4DeleteAPIKey(ctx, client, scope, "k1")
+	default:
+		panic("unknown v4 API key test operation: " + operation)
+	}
+}
+
+func TestV4APIKeyResponseErrors(t *testing.T) {
+	tests := []struct {
+		name      string
+		operation string
+		method    string
+		path      string
+		status    int
+		body      string
+		want      string
+	}{
+		{name: "create malformed response", operation: "create", method: http.MethodPost, path: sdkAPIKeysV4Path, status: http.StatusCreated, body: `{`, want: "decode response"},
+		{name: "create missing credential", operation: "create", method: http.MethodPost, path: sdkAPIKeysV4Path, status: http.StatusCreated, body: `{"entity":{"name":"k1","type":"SERVER_SIDE"}}`, want: "no entity.key"},
+		{name: "create rejected once", operation: "create", method: http.MethodPost, path: sdkAPIKeysV4Path, status: http.StatusConflict, body: `{"detail":"duplicate"}`, want: "409 Conflict"},
+		{name: "list malformed response", operation: "list", method: http.MethodGet, path: sdkAPIKeysV4Path, status: http.StatusOK, body: `[`, want: "decode response"},
+		{name: "list rejected", operation: "list", method: http.MethodGet, path: sdkAPIKeysV4Path, status: http.StatusBadRequest, body: `{"detail":"bad scope"}`, want: "400 Bad Request"},
+		{name: "delete rejected", operation: "delete", method: http.MethodDelete, path: sdkAPIKeysV4Path + "/k1", status: http.StatusBadRequest, body: `{"detail":"bad name"}`, want: "400 Bad Request"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var attempts atomic.Int32
+			client := newFMEAPIKeyTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				attempts.Add(1)
+				if r.Method != tc.method || r.URL.Path != tc.path {
+					t.Errorf("request=%s %s, want %s %s", r.Method, r.URL.Path, tc.method, tc.path)
+				}
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			scope := fmeAPIKeyScope{OrgID: "org", ProjectID: "proj", EnvironmentID: "env-1"}
+			err := callV4APIKeyOperation(context.Background(), client, scope, tc.operation)
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("error=%v, want substring %q", err, tc.want)
+			}
+			if attempts.Load() != 1 {
+				t.Fatalf("attempts=%d, want 1 for a non-retryable response", attempts.Load())
+			}
+		})
+	}
+}
+
+func TestV4APIKeyCancellation(t *testing.T) {
+	for _, operation := range []string{"create", "list", "delete"} {
+		t.Run(operation, func(t *testing.T) {
+			var attempts atomic.Int32
+			client := newFMEAPIKeyTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				attempts.Add(1)
+				w.WriteHeader(http.StatusOK)
+			}))
+			ctx, cancel := context.WithCancel(context.Background())
+			cancel()
+			scope := fmeAPIKeyScope{OrgID: "org", ProjectID: "proj", EnvironmentID: "env-1"}
+			err := callV4APIKeyOperation(ctx, client, scope, operation)
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("error=%v, want context.Canceled", err)
+			}
+			if attempts.Load() != 0 {
+				t.Fatalf("server received %d requests for an already-cancelled context", attempts.Load())
+			}
+		})
+	}
+}
+
+func TestV4FindAPIKeyPaginatesAndMatchesEnvironment(t *testing.T) {
+	offsets := make(chan string, 3)
+	client := newFMEAPIKeyTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != sdkAPIKeysV4Path {
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+		}
+		if r.URL.Query().Get("limit") != "100" {
+			t.Errorf("limit=%q, want 100", r.URL.Query().Get("limit"))
+		}
+		offset := r.URL.Query().Get("offset")
+		offsets <- offset
+		w.Header().Set("Content-Type", "application/json")
+		switch offset {
+		case "0":
+			items := make([]v4SDKAPIKey, 0, 100)
+			items = append(items, v4SDKAPIKey{Name: "target", Type: "CLIENT_SIDE", EnvironmentID: "other-env"})
+			for i := 1; i < 100; i++ {
+				items = append(items, v4SDKAPIKey{Name: fmt.Sprintf("other-%03d", i), Type: "SERVER_SIDE", EnvironmentID: "env-1"})
+			}
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{"data": items, "limit": 100, "offset": 0, "totalCount": 101})
+		case "100":
+			items := []v4SDKAPIKey{{Name: "target", Type: "SERVER_SIDE", EnvironmentID: "env-1"}}
+			_ = json.NewEncoder(w).Encode(map[string]interface{}{"data": items, "limit": 100, "offset": 100, "totalCount": 101})
+		default:
+			t.Errorf("unexpected offset %q", offset)
+			w.WriteHeader(http.StatusBadRequest)
+		}
+	}))
+	scope := fmeAPIKeyScope{OrgID: "org", ProjectID: "proj", EnvironmentID: "env-1"}
+	found, err := v4FindAPIKey(context.Background(), client, scope, "target")
+	if err != nil {
+		t.Fatalf("find: %v", err)
+	}
+	if found == nil || found.Name != "target" || found.Type != "SERVER_SIDE" || found.EnvironmentID != "env-1" {
+		t.Fatalf("found=%+v", found)
+	}
+	if first, second := <-offsets, <-offsets; first != "0" || second != "100" {
+		t.Fatalf("offsets=%q, %q; want 0, 100", first, second)
+	}
+	if len(offsets) != 0 {
+		t.Fatal("find made an unexpected extra request")
 	}
 }

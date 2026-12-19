@@ -2,8 +2,12 @@ package split_test
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
+	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -416,5 +420,100 @@ func fmeAssertEnvironmentSegmentKeysGone(orgID, projectID, envID, segName string
 func testAccFMEVerifyEnvironmentSegmentKeysGone(orgID, projectID, envID, segName string) resource.TestCheckFunc {
 	return func(*terraform.State) error {
 		return fmeAssertEnvironmentSegmentKeysGone(orgID, projectID, envID, segName)
+	}
+}
+
+func fmeAPIKeyV4Query(client *splitapi.APIClient, orgID, projectID, envID string) url.Values {
+	q := url.Values{}
+	q.Set("account_id", client.AccountId)
+	q.Set("organization_identifier", orgID)
+	q.Set("project_identifier", projectID)
+	q.Set("environment_id", envID)
+	return q
+}
+
+// fmeAssertAPIKeyGone verifies deletion through the v4 API, independently of Terraform state.
+func fmeAssertAPIKeyGone(orgID, projectID, envID, keyName string) error {
+	ctx := context.Background()
+	client, _ := fmeSplitClient(ctx)
+	offset := 0
+	for {
+		q := fmeAPIKeyV4Query(client, orgID, projectID, envID)
+		q.Set("limit", "100")
+		q.Set("offset", strconv.Itoa(offset))
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, client.BasePath+"/api/v4/sdk-api-keys?"+q.Encode(), nil)
+		if err != nil {
+			return err
+		}
+		resp, err := client.Do(req)
+		if err != nil {
+			return err
+		}
+		body, readErr := io.ReadAll(resp.Body)
+		_ = resp.Body.Close()
+		if readErr != nil {
+			return readErr
+		}
+		if resp.StatusCode == http.StatusNotFound {
+			return nil
+		}
+		if resp.StatusCode != http.StatusOK {
+			return fmt.Errorf("list SDK API keys after destroy: %d %s: %s", resp.StatusCode, http.StatusText(resp.StatusCode), strings.TrimSpace(string(body)))
+		}
+		var page struct {
+			Data []struct {
+				Name          string `json:"name"`
+				EnvironmentID string `json:"environmentId"`
+			} `json:"data"`
+			TotalCount int `json:"totalCount"`
+		}
+		if err := json.Unmarshal(body, &page); err != nil {
+			return fmt.Errorf("decode SDK API key list after destroy: %w", err)
+		}
+		for _, key := range page.Data {
+			if key.Name == keyName && (key.EnvironmentID == "" || key.EnvironmentID == envID) {
+				return fmt.Errorf("SDK API key %q still exists in environment %s after destroy", keyName, envID)
+			}
+		}
+		offset += len(page.Data)
+		if len(page.Data) == 0 || offset >= page.TotalCount {
+			return nil
+		}
+	}
+}
+
+// The environment id is captured during create, before the post-destroy check runs.
+func testAccFMEAPIKeyCheckDestroy(orgID, projectID string, envID *string, keyName string) resource.TestCheckFunc {
+	return func(*terraform.State) error {
+		if *envID == "" {
+			return fmt.Errorf("SDK API key environment id was not captured")
+		}
+		return fmeAssertAPIKeyGone(orgID, projectID, *envID, keyName)
+	}
+}
+
+func fmeDeleteAPIKeyOutOfBand(orgID, projectID, envID, keyName string) error {
+	ctx := context.Background()
+	client, _ := fmeSplitClient(ctx)
+	q := fmeAPIKeyV4Query(client, orgID, projectID, envID)
+	u := client.BasePath + "/api/v4/sdk-api-keys/" + url.PathEscape(keyName) + "?" + q.Encode()
+	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, u, nil)
+	if err != nil {
+		return err
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return err
+	}
+	switch resp.StatusCode {
+	case http.StatusOK, http.StatusNoContent, http.StatusNotFound:
+		return nil
+	default:
+		return fmt.Errorf("delete SDK API key out of band: %d %s: %s", resp.StatusCode, http.StatusText(resp.StatusCode), strings.TrimSpace(string(body)))
 	}
 }
