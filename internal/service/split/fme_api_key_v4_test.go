@@ -429,7 +429,8 @@ func TestV4APIKeyCancellation(t *testing.T) {
 }
 
 func TestV4FindAPIKeyPaginatesAndMatchesEnvironment(t *testing.T) {
-	offsets := make(chan string, 3)
+	var offsetsMu sync.Mutex
+	var offsets []string
 	client := newFMEAPIKeyTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodGet || r.URL.Path != sdkAPIKeysV4Path {
 			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
@@ -438,7 +439,9 @@ func TestV4FindAPIKeyPaginatesAndMatchesEnvironment(t *testing.T) {
 			t.Errorf("limit=%q, want 100", r.URL.Query().Get("limit"))
 		}
 		offset := r.URL.Query().Get("offset")
-		offsets <- offset
+		offsetsMu.Lock()
+		offsets = append(offsets, offset)
+		offsetsMu.Unlock()
 		w.Header().Set("Content-Type", "application/json")
 		switch offset {
 		case "0":
@@ -464,10 +467,10 @@ func TestV4FindAPIKeyPaginatesAndMatchesEnvironment(t *testing.T) {
 	if found == nil || found.Name != "target" || found.Type != "SERVER_SIDE" || found.EnvironmentID != "env-1" {
 		t.Fatalf("found=%+v", found)
 	}
-	if first, second := <-offsets, <-offsets; first != "0" || second != "100" {
-		t.Fatalf("offsets=%q, %q; want 0, 100", first, second)
-	}
-	if len(offsets) != 0 {
-		t.Fatal("find made an unexpected extra request")
+	offsetsMu.Lock()
+	gotOffsets := append([]string(nil), offsets...)
+	offsetsMu.Unlock()
+	if len(gotOffsets) != 2 || gotOffsets[0] != "0" || gotOffsets[1] != "100" {
+		t.Fatalf("offsets=%v; want [0 100]", gotOffsets)
 	}
 }

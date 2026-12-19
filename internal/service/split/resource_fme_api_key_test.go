@@ -43,11 +43,15 @@ func TestAccResourceFMEApiKey_basic(t *testing.T) {
 				ImportStateIdFunc:       fmeImportStateIDApiKey(res),
 				ImportStateVerifyIgnore: []string{"api_key"},
 			},
+			{
+				Config: testAccResourceFMEApiKeyPrereqs(id, envName),
+				Check:  testAccFMEAPIKeyCheckDestroy(id, id, &environmentID, keyName),
+			},
 		},
 	})
 }
 
-func testAccResourceFMEApiKey(id, envName, keyName, apiKeyType string) string {
+func testAccResourceFMEApiKeyPrereqs(id, envName string) string {
 	return fmt.Sprintf(`
 	resource "harness_platform_organization" "test" {
 		identifier = "%[1]s"
@@ -65,16 +69,20 @@ func testAccResourceFMEApiKey(id, envName, keyName, apiKeyType string) string {
 		project_id = harness_platform_project.test.id
 		name       = "%[2]s"
 	}
+	`, id, envName)
+}
 
+func testAccResourceFMEApiKey(id, envName, keyName, apiKeyType string) string {
+	return testAccResourceFMEApiKeyPrereqs(id, envName) + fmt.Sprintf(`
 	resource "harness_fme_api_key" "test" {
 		org_id         = harness_platform_organization.test.id
 		project_id     = harness_platform_project.test.id
-		name           = "%[3]s"
-		api_key_type   = "%[4]s"
+		name           = "%[1]s"
+		api_key_type   = "%[2]s"
 		environment_id = harness_fme_environment.test.environment_id
 		depends_on     = [harness_fme_environment.test]
 	}
-	`, id, envName, keyName, apiKeyType)
+	`, keyName, apiKeyType)
 }
 
 // TestAccResourceFMEApiKey_destroyedOutOfBand verifies that refresh notices an API-side delete and apply recreates the key.
@@ -119,6 +127,10 @@ func TestAccResourceFMEApiKey_destroyedOutOfBand(t *testing.T) {
 					resource.TestCheckResourceAttrSet(res, "api_key"),
 				),
 			},
+			{
+				Config: testAccResourceFMEApiKeyPrereqs(id, envName),
+				Check:  testAccFMEAPIKeyCheckDestroy(id, id, &environmentID, keyName),
+			},
 		},
 	})
 }
@@ -155,6 +167,10 @@ func TestAccResourceFMEApiKey_clientSide(t *testing.T) {
 				ImportStateVerify:       true,
 				ImportStateIdFunc:       fmeImportStateIDApiKey(res),
 				ImportStateVerifyIgnore: []string{"api_key"},
+			},
+			{
+				Config: testAccResourceFMEApiKeyPrereqs(id, envName),
+				Check:  testAccFMEAPIKeyCheckDestroy(id, id, &environmentID, keyName),
 			},
 		},
 	})
