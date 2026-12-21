@@ -115,8 +115,8 @@ func resourceFMEApiKeyImport(ctx context.Context, d *schema.ResourceData, meta i
 		}
 		if !ok {
 			return nil, fmt.Errorf(
-				"cannot import harness_fme_api_key with id %q: could not read key metadata from Split (use org_id/project_id/environment_id/api_key_type/name/key_id with six segments; api_key_type must be server_side or client_side; name must not contain '/')",
-				d.Id(),
+				"cannot import harness_fme_api_key %s/%s/%s: could not read key metadata from Split (use org_id/project_id/environment_id/name, or org_id/project_id/environment_id/api_key_type/name/key_id with six segments; api_key_type must be server_side or client_side; name must not contain '/')",
+				orgID, projectID, fmeRedactedSecret,
 			)
 		}
 	case 6:
@@ -166,16 +166,16 @@ func tryGetAPIKeyMetadata(client *splitsdk.APIClient, keyID string) (name, apiKe
 	u := client.BasePath + splitAPIKeysPath + "/" + url.PathEscape(keyID)
 	req, err := http.NewRequest(http.MethodGet, u, nil)
 	if err != nil {
-		return "", "", "", false, err
+		return "", "", "", false, redactFMESecret(err, keyID)
 	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return "", "", "", false, err
+		return "", "", "", false, redactFMESecret(err, keyID)
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
-		return "", "", "", false, err
+		return "", "", "", false, redactFMESecret(err, keyID)
 	}
 	switch resp.StatusCode {
 	case http.StatusOK:
@@ -183,7 +183,7 @@ func tryGetAPIKeyMetadata(client *splitsdk.APIClient, keyID string) (name, apiKe
 	case http.StatusNotFound, http.StatusMethodNotAllowed:
 		return "", "", "", false, nil
 	default:
-		return "", "", "", false, fmt.Errorf("api key metadata: %d %s", resp.StatusCode, string(body))
+		return "", "", "", false, redactFMESecret(fmt.Errorf("api key metadata: %d %s", resp.StatusCode, string(body)), keyID)
 	}
 }
 

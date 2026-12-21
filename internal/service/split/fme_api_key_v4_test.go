@@ -340,6 +340,106 @@ func TestFMEAPIKeyImportErrors(t *testing.T) {
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
 				t.Fatalf("error=%v, want substring %q", err, tc.want)
 			}
+			if strings.Contains(err.Error(), "legacy-credential") {
+				t.Fatalf("import error leaks the legacy credential: %v", err)
+			}
+		})
+	}
+}
+
+func TestFMEAPIKeyLegacyImportNeverLeaksCredential(t *testing.T) {
+	const credential = "super-secret-legacy-credential"
+	t.Run("server echoes credential in error body", func(t *testing.T) {
+		client := newFMEAPIKeyTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"detail":"bad key ` + credential + `"}`))
+		}))
+		d := schema.TestResourceDataRaw(t, ResourceFMEApiKey().Schema, map[string]interface{}{})
+		d.SetId("org/proj/" + credential)
+		_, err := resourceFMEApiKeyImport(context.Background(), d, fakeSessionWithSplitClient(t, client))
+		if err == nil || !strings.Contains(err.Error(), "api key metadata: 400") {
+			t.Fatalf("expected metadata API error, got %v", err)
+		}
+		if strings.Contains(err.Error(), credential) {
+			t.Fatalf("error leaks credential: %v", err)
+		}
+	})
+	t.Run("transport error echoes request URL", func(t *testing.T) {
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+		client := newFMEAPIKeyTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+		srv.Close()
+		client.BasePath = srv.URL
+		d := schema.TestResourceDataRaw(t, ResourceFMEApiKey().Schema, map[string]interface{}{})
+		d.SetId("org/proj/" + credential)
+		_, err := resourceFMEApiKeyImport(context.Background(), d, fakeSessionWithSplitClient(t, client))
+		if err == nil {
+			t.Fatal("expected a transport error")
+		}
+		if strings.Contains(err.Error(), credential) {
+			t.Fatalf("transport error leaks credential: %v", err)
+		}
+	})
+	t.Run("metadata unavailable", func(t *testing.T) {
+		client := newFMEAPIKeyTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusNotFound)
+		}))
+		d := schema.TestResourceDataRaw(t, ResourceFMEApiKey().Schema, map[string]interface{}{})
+		d.SetId("org/proj/" + credential)
+		_, err := resourceFMEApiKeyImport(context.Background(), d, fakeSessionWithSplitClient(t, client))
+		if err == nil || strings.Contains(err.Error(), credential) || !strings.Contains(err.Error(), "org/proj/"+fmeRedactedSecret) {
+			t.Fatalf("expected redacted error, got %v", err)
+		}
+	})
+}
+
+func TestRedactFMESecretKeepsCause(t *testing.T) {
+	cause := context.Canceled
+	err := redactFMESecret(fmt.Errorf("get /keys/abc123: %w", cause), "abc123")
+	if strings.Contains(err.Error(), "abc123") || !errors.Is(err, cause) {
+		t.Fatalf("redaction must hide the secret and keep the cause: %v", err)
+	}
+	if redactFMESecret(nil, "x") != nil {
+		t.Fatal("nil error must stay nil")
+	}
+}
+
+func TestV4DeleteAPIKeyNotFoundIsAmbiguous(t *testing.T) {
+	scope := fmeAPIKeyScope{OrgID: "org", ProjectID: "proj", EnvironmentID: "env-1"}
+	tests := []struct {
+		name    string
+		list    func(w http.ResponseWriter)
+		wantErr string
+	}{
+		{name: "key absent from list is gone", list: func(w http.ResponseWriter) {
+			_, _ = w.Write([]byte(`{"data":[],"limit":100,"offset":0,"totalCount":0}`))
+		}},
+		{name: "v4 gates off hides list as 404", list: func(w http.ResponseWriter) {
+			w.WriteHeader(http.StatusNotFound)
+		}, wantErr: "could not be confirmed gone"},
+		{name: "key still listed", list: func(w http.ResponseWriter) {
+			_, _ = w.Write([]byte(`{"data":[{"name":"k1","type":"SERVER_SIDE","environmentId":"env-1"}],"limit":100,"offset":0,"totalCount":1}`))
+		}, wantErr: "sdk api key delete: 404"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			client := newFMEAPIKeyTestClient(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				if r.Method == http.MethodDelete {
+					w.WriteHeader(http.StatusNotFound)
+					return
+				}
+				tc.list(w)
+			}))
+			err := v4DeleteAPIKey(context.Background(), client, scope, "k1")
+			if tc.wantErr == "" {
+				if err != nil {
+					t.Fatalf("expected success, got %v", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("error=%v, want substring %q", err, tc.wantErr)
+			}
 		})
 	}
 }
@@ -472,5 +572,23 @@ func TestV4FindAPIKeyPaginatesAndMatchesEnvironment(t *testing.T) {
 	offsetsMu.Unlock()
 	if len(gotOffsets) != 2 || gotOffsets[0] != "0" || gotOffsets[1] != "100" {
 		t.Fatalf("offsets=%v; want [0 100]", gotOffsets)
+	}
+}
+
+func TestFMEAPIKeySchemaContract(t *testing.T) {
+	t.Parallel()
+	s := ResourceFMEApiKey().Schema
+	for _, attr := range []string{"api_key", "key_id"} {
+		if !s[attr].Sensitive || !s[attr].Computed {
+			t.Errorf("%s must be Computed and Sensitive", attr)
+		}
+	}
+	for _, attr := range []string{"org_id", "project_id", "name", "api_key_type", "environment_id"} {
+		if !s[attr].Required || !s[attr].ForceNew {
+			t.Errorf("%s must be Required and ForceNew (v4 keys cannot be updated in place)", attr)
+		}
+	}
+	if ResourceFMEApiKey().UpdateContext != nil {
+		t.Error("harness_fme_api_key has no update path; v4 exposes only create, list and delete")
 	}
 }
