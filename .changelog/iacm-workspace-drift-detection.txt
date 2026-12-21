@@ -1,0 +1,11 @@
+```release-note:enhancement
+resource/harness_platform_workspace: add an optional `drift_detection` block (`pipeline_id`, `run_every`, `run_every_unit`, `start_time`, `enabled`) that manages the workspace's automated drift schedule, so the schedule no longer needs a separate API call. Removing the block disables the schedule.
+```
+
+```release-note:enhancement
+resource/harness_platform_iacm_workspace_drift_config: add `start_time` (HH:MM, UTC) to set the time of day a `days` schedule runs.
+```
+
+```release-note:enhancement
+data-source/harness_platform_iacm_workspace_drift_config: add `start_time`.
+```

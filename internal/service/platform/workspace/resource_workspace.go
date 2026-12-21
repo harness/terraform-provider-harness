@@ -224,6 +224,7 @@ func ResourceWorkspace() *schema.Resource {
 				Type:        schema.TypeMap,
 				Optional:    true,
 			},
+			"drift_detection": driftDetectionSchema(),
 			"variable_sets": {
 				Description: "Variable sets to use.",
 				Type:        schema.TypeList,
@@ -307,6 +308,7 @@ func ResourceWorkspace() *schema.Resource {
 	}
 	resource.Schema["tags"] = helpers.GetTagsSchema(helpers.SchemaFlagTypes.Optional)
 	helpers.SetProjectLevelResourceSchema(resource.Schema)
+	resource.CustomizeDiff = driftDetectionCustomizeDiff
 	return resource
 }
 
@@ -333,7 +335,7 @@ func resourceWorkspaceRead(ctx context.Context, d *schema.ResourceData, meta int
 	}
 
 	readWorkspace(d, &resp)
-	return nil
+	return readDriftDetection(ctx, c, d)
 }
 
 func resourceWorkspaceDelete(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
@@ -341,6 +343,12 @@ func resourceWorkspaceDelete(ctx context.Context, d *schema.ResourceData, meta i
 	id := d.Id()
 	if id == "" {
 		return nil
+	}
+
+	if block, ok := driftDetectionBlock(d); ok && block["enabled"].(bool) {
+		if diags := disableDriftDetection(ctx, c, d); diags.HasError() {
+			return diags
+		}
 	}
 
 	httpResp, err := c.WorkspaceApi.WorkspacesDestroyWorkspace(
@@ -380,6 +388,13 @@ func resourceWorkspaceCreate(ctx context.Context, d *schema.ResourceData, meta i
 		return parseError(err, httpResp)
 	}
 
+	// Set the id before the drift call so a failure there leaves the new workspace tracked (tainted)
+	// instead of orphaned.
+	d.SetId(d.Get("identifier").(string))
+	if diags := syncDriftDetection(ctx, c, d, true); diags.HasError() {
+		return diags
+	}
+
 	resourceWorkspaceRead(ctx, d, meta)
 	return nil
 }
@@ -394,6 +409,10 @@ func resourceWorkspaceUpdate(ctx context.Context, d *schema.ResourceData, meta i
 	updateWorkspace, err := buildUpdateWorkspace(d)
 	if err != nil {
 		return diag.Errorf("%s", err.Error())
+	}
+
+	if diags := syncDriftDetection(ctx, c, d, false); diags.HasError() {
+		return diags
 	}
 
 	_, httpResp, err := c.WorkspaceApi.WorkspacesUpdateWorkspace(
@@ -435,6 +454,10 @@ func resourceWorkspaceUpdate(ctx context.Context, d *schema.ResourceData, meta i
 				}
 			}
 		}
+	}
+
+	if diags := syncDriftDetection(ctx, c, d, true); diags.HasError() {
+		return diags
 	}
 
 	resourceWorkspaceRead(ctx, d, meta)

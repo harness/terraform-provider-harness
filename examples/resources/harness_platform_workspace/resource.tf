@@ -63,6 +63,13 @@ resource "harness_platform_workspace" "example" {
     "apply"   = "apply_pipeline_id"
   }
 
+  drift_detection {
+    pipeline_id    = "drift_pipeline_id"
+    run_every      = 1
+    run_every_unit = "days"
+    start_time     = "06:00"
+  }
+
   associated_template {
     template_id = "my_template"
     version     = "v1.0.0"

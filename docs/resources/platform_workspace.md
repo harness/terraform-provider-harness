@@ -78,6 +78,13 @@ resource "harness_platform_workspace" "example" {
     "apply"   = "apply_pipeline_id"
   }
 
+  drift_detection {
+    pipeline_id    = "drift_pipeline_id"
+    run_every      = 1
+    run_every_unit = "days"
+    start_time     = "06:00"
+  }
+
   associated_template {
     template_id = "my_template"
     version     = "v1.0.0"
@@ -103,6 +110,7 @@ resource "harness_platform_workspace" "example" {
 - `cost_estimation_enabled` (Boolean) Cost estimation enabled determines if cost estimation operations are performed. Optional: when omitted the value is inherited from the associated template. An explicit value (including false) is always sent to the API. Note: because this field is computed, removing it from config after it was set does not clear it (the previous value is retained) - taint or replace the workspace to switch back to a template-inherited value.
 - `default_pipelines` (Map of String) Default pipelines associated with this workspace
 - `description` (String) Description of the resource.
+- `drift_detection` (Block List, Max: 1) Automated drift detection schedule for the workspace. Removing the block disables the schedule. Do not also manage the same workspace with `harness_platform_iacm_workspace_drift_config`. The block is read back only when it is declared, so a schedule created outside this resource is not imported into it. (see [below for nested schema](#nestedblock--drift_detection))
 - `environment_variable` (Block Set) Environment variables configured on the workspace (see [below for nested schema](#nestedblock--environment_variable))
 - `provider_connector` (String) Provider connector is the reference to the connector for the infrastructure provider
 - `provisioner_config` (Block Set, Max: 1) Provisioner configuration for awscdk provisioner type. Required when provisioner_type is awscdk. (see [below for nested schema](#nestedblock--provisioner_config))
@@ -144,6 +152,25 @@ Required:
 
 - `connector_ref` (String) Connector Ref is the reference to the connector
 - `type` (String) Type is the connector type of the connector. Supported types: aws, azure, gcp, vault
+
+
+<a id="nestedblock--drift_detection"></a>
+### Nested Schema for `drift_detection`
+
+Required:
+
+- `pipeline_id` (String) Identifier of the pipeline that runs the drift check. Set it to the same value as `default_pipelines.drift`: the backend stores the drift pipeline there, and a workspace update that omits it disables the schedule.
+- `run_every` (Number) Run drift detection every N units.
+- `run_every_unit` (String) Unit for `run_every`. Valid values: `seconds` (1-59), `minutes` (1-59), `hours` (1-24), `days` (1-31).
+
+Optional:
+
+- `enabled` (Boolean) Whether the drift schedule is enabled. Set to `false` to keep the block but disable the schedule.
+- `start_time` (String) Time of day (HH:MM, 24-hour, UTC) at which a days schedule runs. Only valid when `run_every_unit` is `days`. When omitted, the backend runs a days schedule at 00:00 UTC.
+
+Read-Only:
+
+- `trigger_id` (String) Trigger identifier assigned by the backend when the schedule is enabled.
 
 
 <a id="nestedblock--environment_variable"></a>
