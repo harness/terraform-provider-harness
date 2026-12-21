@@ -15,6 +15,7 @@ type workspaceDriftDataSourceState struct {
 	PipelineID   string
 	RunEvery     int
 	RunEveryUnit string
+	StartTime    string
 	TriggerID    string
 }
 
@@ -46,6 +47,8 @@ func workspaceDriftDataSourceSchema() map[string]*schema.Schema {
 		"run_every": {Description: "Repeat interval — run drift detection every N units.",
 			Type: schema.TypeInt, Computed: true},
 		"run_every_unit": {Description: "Unit for the run_every interval. Valid values: seconds (1–59), minutes (1–59), hours (1–24), days (1–31).", Type: schema.TypeString, Computed: true},
+		"start_time": {Description: "Time of day (HH:MM, 24-hour, UTC) at which a days schedule runs. Empty for other units.",
+			Type: schema.TypeString, Computed: true},
 		"enabled": {Description: "Whether workspace-level drift automation is currently enabled.",
 			Type: schema.TypeBool, Computed: true},
 		"trigger_id": {Description: "Generated trigger identifier assigned by the backend when drift is enabled.",
@@ -92,6 +95,7 @@ func readWorkspaceDriftDataSourceImpl(ctx context.Context, d *schema.ResourceDat
 		PipelineID:   result.PipelineId,
 		RunEvery:     int(result.RunEvery),
 		RunEveryUnit: result.RunEveryUnit,
+		StartTime:    driftStartTimeForUnit(result.RunEveryUnit, result.StartTime),
 		TriggerID:    result.TriggerId,
 	}, nil
 }
@@ -106,6 +110,7 @@ func applyWorkspaceDriftDataSourceMappings(observed resourcebuilder.ResourceStat
 		"pipeline_id":    state.PipelineID,
 		"run_every":      state.RunEvery,
 		"run_every_unit": state.RunEveryUnit,
+		"start_time":     state.StartTime,
 		"trigger_id":     state.TriggerID,
 	} {
 		if err := d.Set(attr, val); err != nil {

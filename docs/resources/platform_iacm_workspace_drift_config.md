@@ -25,6 +25,10 @@ Resource for IaCM workspace-level drift detection configuration
 - `run_every_unit` (String) Unit for the run_every interval. Valid values: seconds (1–59), minutes (1–59), hours (1–24), days (1–31).
 - `workspace_id` (String) Workspace identifier to configure drift detection for.
 
+### Optional
+
+- `start_time` (String) Time of day (HH:MM, 24-hour, UTC) at which a days schedule runs. Only valid when `run_every_unit` is `days`. When omitted, the backend runs a days schedule at 00:00 UTC.
+
 ### Read-Only
 
 - `enabled` (Boolean) Whether workspace-level drift automation is currently enabled.

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 
@@ -13,6 +14,7 @@ import (
 	"github.com/harness/terraform-provider-harness/internal"
 	resourcebuilder "github.com/harness/terraform-provider-harness/internal/utils/resourcebuilder/v1"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
+	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/validation"
 )
 
 type workspaceDriftImplData struct{}
@@ -22,12 +24,30 @@ type workspaceDriftState struct {
 	PipelineID   string
 	RunEvery     int32
 	RunEveryUnit string
+	StartTime    string
 	TriggerID    string
 }
 
 const (
 	ResourceIacmWorkspaceDriftConfigDescription = "Resource for IaCM workspace-level drift detection configuration"
 )
+
+// driftStartTimeForUnit returns startTime only for a days schedule. The backend can report a
+// start_time for other units (24 hours reads back as 00:00), which the schedule does not use.
+func driftStartTimeForUnit(unit, startTime string) string {
+	if isDriftDaysUnit(unit) {
+		return startTime
+	}
+	return ""
+}
+
+var driftStartTimePattern = regexp.MustCompile(`^([01][0-9]|2[0-3]):[0-5][0-9]$`)
+
+// isDriftDaysUnit reports whether the schedule runs once every N days. The backend only applies
+// start_time to a days schedule and ignores it for every other unit.
+func isDriftDaysUnit(unit string) bool {
+	return strings.EqualFold(strings.TrimSpace(unit), "days")
+}
 
 func ResourceIacmWorkspaceDriftConfig() *schema.Resource {
 
@@ -43,7 +63,21 @@ func ResourceIacmWorkspaceDriftConfig() *schema.Resource {
 	if err != nil {
 		panic(fmt.Sprintf("invalid IaCM workspace drift resource: %v", err))
 	}
+	resource.CustomizeDiff = workspaceDriftCustomizeDiff
 	return resource
+}
+
+// workspaceDriftCustomizeDiff rejects a start_time the backend would silently ignore.
+func workspaceDriftCustomizeDiff(_ context.Context, d *schema.ResourceDiff, _ interface{}) error {
+	rawConfig := d.GetRawConfig()
+	if !d.NewValueKnown("run_every_unit") || isDriftDaysUnit(d.Get("run_every_unit").(string)) ||
+		!rawConfig.Type().IsObjectType() || rawConfig.IsNull() {
+		return nil
+	}
+	if startTime := rawConfig.GetAttr("start_time"); !startTime.IsNull() && startTime.IsKnown() {
+		return fmt.Errorf("start_time is only supported when run_every_unit is \"days\"")
+	}
+	return nil
 }
 
 func workspaceDriftReadAfterConverge() resourcebuilder.ReadOpApiDefinition {
@@ -182,6 +216,14 @@ func workspaceDriftSchema() map[string]*schema.Schema {
 			Type:        schema.TypeString,
 			Required:    true,
 		},
+		"start_time": {
+			Description: "Time of day (HH:MM, 24-hour, UTC) at which a days schedule runs. Only valid when `run_every_unit` is `days`. When omitted, the backend runs a days schedule at 00:00 UTC.",
+			Type:        schema.TypeString,
+			Optional:    true,
+			Computed:    true,
+			ValidateFunc: validation.StringMatch(driftStartTimePattern,
+				"start_time must be HH:MM in 24-hour UTC time, for example 06:00"),
+		},
 		"enabled": {
 			Description: "Whether workspace-level drift automation is currently enabled.",
 			Type:        schema.TypeBool,
@@ -205,6 +247,7 @@ func applyWorkspaceDriftCreateMappingsImpl(observed resourcebuilder.ResourceStat
 		"pipeline_id":    s.PipelineID,
 		"run_every":      s.RunEvery,
 		"run_every_unit": s.RunEveryUnit,
+		"start_time":     s.StartTime,
 		"trigger_id":     s.TriggerID,
 	} {
 		if err := d.Set(attr, val); err != nil {
@@ -248,11 +291,26 @@ func workspaceDriftImporterImpl(_ context.Context, d *schema.ResourceData, _ int
 }
 
 func getWorkspaceDriftStateFromTerraformConfigImpl(d *schema.ResourceData) (resourcebuilder.ResourceState, error) {
+	body := workspaceDriftRequestBody(d)
 	return workspaceDriftState{
-		PipelineID:   d.Get("pipeline_id").(string),
+		PipelineID:   body.PipelineId,
+		RunEvery:     body.RunEvery,
+		RunEveryUnit: body.RunEveryUnit,
+		StartTime:    body.StartTime,
+	}, nil
+}
+
+// workspaceDriftRequestBody builds the upsert payload. start_time is sent only for a days schedule,
+// where an empty value lets the backend use its 00:00 UTC default.
+func workspaceDriftRequestBody(d *schema.ResourceData) nextgen.IacmWorkspaceDriftConfigRequestBody {
+	body := nextgen.IacmWorkspaceDriftConfigRequestBody{
+		PipelineId:   d.Get("pipeline_id").(string),
+		Provisioner:  d.Get("provisioner_type").(string),
 		RunEvery:     int32(d.Get("run_every").(int)),
 		RunEveryUnit: d.Get("run_every_unit").(string),
-	}, nil
+	}
+	body.StartTime = driftStartTimeForUnit(body.RunEveryUnit, d.Get("start_time").(string))
+	return body
 }
 
 func getWorkspaceDriftDeleteDesiredStateImpl(_ *schema.ResourceData) (resourcebuilder.ResourceState, error) {
@@ -280,12 +338,7 @@ func createWorkspaceDriftImpl(ctx context.Context, d *schema.ResourceData, meta 
 	response, err := client.IacmWorkspaceDriftConfigApi.UpsertIacmWorkspaceDriftConfig(
 		ctx, client.AccountId,
 		d.Get("org_id").(string), d.Get("project_id").(string), d.Get("workspace_id").(string),
-		nextgen.IacmWorkspaceDriftConfigRequestBody{
-			PipelineId:   d.Get("pipeline_id").(string),
-			Provisioner:  d.Get("provisioner_type").(string),
-			RunEvery:     int32(d.Get("run_every").(int)),
-			RunEveryUnit: d.Get("run_every_unit").(string),
-		},
+		workspaceDriftRequestBody(d),
 	)
 	if response != nil && response.Body != nil {
 		defer response.Body.Close()
@@ -363,6 +416,7 @@ func readWorkspaceDriftWithStatus(ctx context.Context, d *schema.ResourceData, m
 		PipelineID:   result.PipelineId,
 		RunEvery:     result.RunEvery,
 		RunEveryUnit: result.RunEveryUnit,
+		StartTime:    driftStartTimeForUnit(result.RunEveryUnit, result.StartTime),
 		TriggerID:    result.TriggerId,
 	}, http.StatusOK, nil
 }
@@ -387,7 +441,8 @@ func compareWorkspaceDriftCreateStateImpl(expected, actual resourcebuilder.Resou
 	return got.Enabled &&
 		got.PipelineID == want.PipelineID &&
 		got.RunEvery == want.RunEvery &&
-		got.RunEveryUnit == want.RunEveryUnit, nil
+		got.RunEveryUnit == want.RunEveryUnit &&
+		(want.StartTime == "" || got.StartTime == want.StartTime), nil
 }
 
 func compareWorkspaceDriftUpdateStateImpl(expected, actual resourcebuilder.ResourceState) (bool, error) {

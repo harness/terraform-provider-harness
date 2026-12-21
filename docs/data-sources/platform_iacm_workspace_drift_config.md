@@ -29,4 +29,5 @@ Data source for retrieving IaCM workspace-level drift detection configuration.
 - `pipeline_id` (String) Pipeline configured for drift detection.
 - `run_every` (Number) Repeat interval — run drift detection every N units.
 - `run_every_unit` (String) Unit for the run_every interval. Valid values: seconds (1–59), minutes (1–59), hours (1–24), days (1–31).
+- `start_time` (String) Time of day (HH:MM, 24-hour, UTC) at which a days schedule runs. Empty for other units.
 - `trigger_id` (String) Generated trigger identifier assigned by the backend when drift is enabled.
