@@ -29,7 +29,9 @@ type workspaceDriftState struct {
 }
 
 const (
-	ResourceIacmWorkspaceDriftConfigDescription = "Resource for IaCM workspace-level drift detection configuration"
+	ResourceIacmWorkspaceDriftConfigDescription = "Resource for IaCM workspace-level drift detection configuration. " +
+		"Do not also set `drift_detection` on `harness_platform_workspace` for the same workspace. " +
+		"Updating a `harness_platform_workspace` that does not declare `default_pipelines.drift` disables this schedule, so declare it there."
 )
 
 // driftStartTimeForUnit returns startTime only for a days schedule. The backend can report a

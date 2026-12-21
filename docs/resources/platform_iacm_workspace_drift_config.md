@@ -3,12 +3,12 @@
 page_title: "harness_platform_iacm_workspace_drift_config Resource - terraform-provider-harness"
 subcategory: "Next Gen"
 description: |-
-  Resource for IaCM workspace-level drift detection configuration
+  Resource for IaCM workspace-level drift detection configuration. Do not also set `drift_detection` on `harness_platform_workspace` for the same workspace. Updating a `harness_platform_workspace` that does not declare `default_pipelines.drift` disables this schedule, so declare it there.
 ---
 
 # harness_platform_iacm_workspace_drift_config (Resource)
 
-Resource for IaCM workspace-level drift detection configuration
+Resource for IaCM workspace-level drift detection configuration. Do not also set `drift_detection` on `harness_platform_workspace` for the same workspace. Updating a `harness_platform_workspace` that does not declare `default_pipelines.drift` disables this schedule, so declare it there.
 
 
 
