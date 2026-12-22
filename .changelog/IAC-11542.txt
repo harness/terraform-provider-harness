@@ -1,0 +1,7 @@
+```release-note:bug
+resource/harness_platform_iacm_ansible_playbook: Fixed `vars` and `env_vars` reading back empty after apply, which made every `terraform plan` re-add all playbook variables. Variables changed outside Terraform are now detected as drift on the changed variable only.
+```
+
+```release-note:bug
+data-source/harness_platform_iacm_ansible_playbook: Fixed `vars` and `env_vars` always being empty.
+```

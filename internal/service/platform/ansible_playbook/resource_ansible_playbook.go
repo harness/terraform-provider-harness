@@ -284,30 +284,10 @@ func readPlaybook(d *schema.ResourceData, resp *nextgen.ShowPlaybookResponse) di
 	// were removed server-side orphaned in state.
 	d.Set("tags", resp.Tags)
 
-	vars, err := unmarshalVariables(resp.Vars)
-	if err != nil {
-		return diag.Errorf("failed to decode playbook vars: %s", err.Error())
-	}
-	d.Set("vars", flattenVariables(vars))
-
-	envVars, err := unmarshalVariables(resp.EnvVars)
-	if err != nil {
-		return diag.Errorf("failed to decode playbook env_vars: %s", err.Error())
-	}
-	d.Set("env_vars", flattenVariables(envVars))
+	d.Set("vars", flattenVariables(resp.Vars))
+	d.Set("env_vars", flattenVariables(resp.EnvVars))
 
 	return nil
-}
-
-func unmarshalVariables(raw string) (map[string]nextgen.AnsibleVariable, error) {
-	if raw == "" {
-		return nil, nil
-	}
-	out := map[string]nextgen.AnsibleVariable{}
-	if err := json.Unmarshal([]byte(raw), &out); err != nil {
-		return nil, err
-	}
-	return out, nil
 }
 
 func flattenVariables(vars map[string]nextgen.AnsibleVariable) []interface{} {

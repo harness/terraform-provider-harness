@@ -142,6 +142,53 @@ func TestTagDrift_ServerMatchesConfig_PlansNothing(t *testing.T) {
 	assert.True(t, diff.Empty(), "matching tags must not plan a change, got: %v", diff.Attributes)
 }
 
+func varsConfig(appPort string) map[string]interface{} {
+	cfg := baseConfig(nil)
+	cfg["vars"] = []interface{}{
+		map[string]interface{}{"key": "app_port", "value": appPort, "value_type": "string"},
+	}
+	cfg["env_vars"] = []interface{}{
+		map[string]interface{}{"key": "APP_ENV", "value": "dev", "value_type": "string"},
+		map[string]interface{}{"key": "API_TOKEN", "value": "api_token", "value_type": "secret"},
+	}
+	return cfg
+}
+
+func serverPlaybookWithVars(appPort string) *nextgen.ShowPlaybookResponse {
+	pb := serverPlaybook(nil)
+	pb.Vars = map[string]nextgen.AnsibleVariable{
+		"app_port": {Key: "app_port", Uuid: "u-1", Value: appPort, ValueType: "string"},
+	}
+	pb.EnvVars = map[string]nextgen.AnsibleVariable{
+		"APP_ENV":   {Key: "APP_ENV", Uuid: "u-2", Value: "dev", ValueType: "string"},
+		"API_TOKEN": {Key: "API_TOKEN", Uuid: "u-3", Value: "api_token", ValueType: "secret"},
+	}
+	return pb
+}
+
+// IAC-11542: vars and env_vars read back empty, so a playbook that already
+// matched its config planned to re-add every variable on every run.
+func TestVarsDrift_ServerMatchesConfig_PlansNothing(t *testing.T) {
+	state := refreshedState(t, serverPlaybookWithVars("8080"))
+
+	r := ResourceAnsiblePlaybook()
+	diff, err := r.SimpleDiff(context.Background(), state, terraform.NewResourceConfigRaw(varsConfig("8080")), nil)
+	require.NoError(t, err)
+	assert.True(t, diff.Empty(), "matching vars must not plan a change, got: %v", diff.Attributes)
+}
+
+func TestVarsDrift_EditedOutsideTerraform_IsRestored(t *testing.T) {
+	state := refreshedState(t, serverPlaybookWithVars("9999"))
+
+	diff, d := planAndCaptureUpdate(t, state, varsConfig("8080"))
+
+	assert.False(t, diff.Empty(), "drift must produce a non-empty plan")
+	assert.True(t, d.HasChange("vars"))
+	assert.False(t, d.HasChange("env_vars"), "only the edited variable block should change")
+	assert.Equal(t, "8080", buildUpdatePlaybook(d).Vars["app_port"].Value,
+		"the configured value must be what gets PUT, restoring the config as authoritative")
+}
+
 func TestTagDrift_NoTagsAnywhere_PlansNothing(t *testing.T) {
 	state := refreshedState(t, serverPlaybook(nil))
 
