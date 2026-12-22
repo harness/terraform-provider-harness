@@ -1,0 +1,1 @@
+terraform import harness_platform_iacm_default_pipeline_destroy.example org_id/project_id/workspace_id/terraform

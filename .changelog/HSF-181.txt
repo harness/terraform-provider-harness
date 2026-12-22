@@ -1,0 +1,7 @@
+```release-note:new-resource
+harness_platform_iacm_default_pipeline_destroy
+```
+
+```release-note:new-data-source
+harness_platform_iacm_default_pipeline_destroy
+```
