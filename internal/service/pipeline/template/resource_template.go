@@ -447,6 +447,12 @@ func resourceTemplateCreateOrUpdate(ctx context.Context, d *schema.ResourceData,
 			gitDetailsToUpdate = template.GitDetails
 		}
 
+		// Templates created with import_from_git carry their Git settings in git_import_details, not git_details,
+		// so the git_details check above never fires for them.
+		if gitDetailsToUpdate == nil {
+			gitDetailsToUpdate = importedTemplateGitDetailsToUpdate(d)
+		}
+
 		if is_stable == true {
 			if project_id != "" {
 				_, httpResp, err = c.ProjectTemplateApi.UpdateTemplateStableProject(ctx, org_id, project_id, id, version, &nextgen.ProjectTemplateApiUpdateTemplateStableProjectOpts{
@@ -568,6 +574,19 @@ func updateTemplateGitMetadata(ctx context.Context, c *nextgen.APIClient, d *sch
 	}
 
 	return nil
+}
+
+// importedTemplateGitDetailsToUpdate returns the Git metadata to push for a template created via import_from_git when
+// git_import_details.connector_ref has changed, or nil when there is nothing to update.
+func importedTemplateGitDetailsToUpdate(d *schema.ResourceData) *nextgen.GitUpdateDetails1 {
+	if !d.Get("import_from_git").(bool) || !d.HasChange("git_import_details.0.connector_ref") {
+		return nil
+	}
+	return &nextgen.GitUpdateDetails1{
+		ConnectorRef: d.Get("git_import_details.0.connector_ref").(string),
+		RepoName:     d.Get("git_import_details.0.repo_name").(string),
+		FilePath:     d.Get("git_import_details.0.file_path").(string),
+	}
 }
 
 func validateGitImportDetailsForTemplates(d *schema.ResourceData) diag.Diagnostics {

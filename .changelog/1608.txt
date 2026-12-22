@@ -1,0 +1,3 @@
+```release-note:bug
+`harness_platform_template`: Fixed `git_import_details.connector_ref` changes not being applied to templates created with `import_from_git`
+```
