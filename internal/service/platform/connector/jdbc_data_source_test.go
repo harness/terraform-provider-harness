@@ -457,3 +457,77 @@ func testAccDataSourceConnectorJDBCInheritFromDelegateEmptyBlock(name string) st
 	}
 	`, name)
 }
+
+func TestAccDataSourceConnectorJDBCInputs(t *testing.T) {
+	var (
+		name         = fmt.Sprintf("%s_%s", t.Name(), utils.RandStringBytes(4))
+		resourceName = "data.harness_platform_connector_jdbc.test"
+	)
+
+	resource.UnitTest(t, resource.TestCase{
+		PreCheck:          func() { acctest.TestAccPreCheck(t) },
+		ProviderFactories: acctest.ProviderFactories,
+		ExternalProviders: map[string]resource.ExternalProvider{
+			"time": {},
+		},
+		Steps: []resource.TestStep{
+			{
+				Config: testAccDataSourceConnectorJDBCInputs(name),
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr(resourceName, "id", name),
+					resource.TestCheckResourceAttr(resourceName, "url", "jdbc:postgresql://<+dbInstanceInputs.host>:5432/<+dbInstanceInputs.dbname>"),
+					resource.TestCheckResourceAttr(resourceName, "inputs.#", "2"),
+					resource.TestCheckTypeSetElemNestedAttrs(resourceName, "inputs.*", map[string]string{
+						"name": "host",
+					}),
+					resource.TestCheckTypeSetElemNestedAttrs(resourceName, "inputs.*", map[string]string{
+						"name":    "dbname",
+						"default": "postgres",
+					}),
+				),
+			},
+		},
+	})
+}
+
+func testAccDataSourceConnectorJDBCInputs(name string) string {
+	return fmt.Sprintf(`
+	resource "harness_platform_secret_text" "test" {
+		identifier = "%[1]s"
+		name = "%[1]s"
+		description = "test"
+		tags = ["foo:bar"]
+
+		secret_manager_identifier = "harnessSecretManager"
+		value_type = "Inline"
+		value = "secret"
+	}
+
+	resource "harness_platform_connector_jdbc" "test" {
+		identifier = "%[1]s"
+		name = "%[1]s"
+		description = "test"
+		tags = ["foo:bar"]
+		url = "jdbc:postgresql://<+dbInstanceInputs.host>:5432/<+dbInstanceInputs.dbname>"
+		delegate_selectors = ["harness-delegate"]
+		inputs {
+			name = "host"
+		}
+		inputs {
+			name    = "dbname"
+			default = "postgres"
+		}
+		credentials {
+			username_password {
+				username = "admin"
+				password_ref = "account.${harness_platform_secret_text.test.id}"
+			}
+		}
+		depends_on = [harness_platform_secret_text.test]
+	}
+
+	data "harness_platform_connector_jdbc" "test" {
+		identifier = harness_platform_connector_jdbc.test.identifier
+	}
+	`, name)
+}

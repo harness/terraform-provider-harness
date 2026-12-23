@@ -3,13 +3,23 @@ package connector
 import (
 	"context"
 	"fmt"
+	"regexp"
 
 	"github.com/harness/harness-go-sdk/harness/nextgen"
 	"github.com/harness/terraform-provider-harness/helpers"
 	"github.com/harness/terraform-provider-harness/internal/utils"
+	"github.com/hashicorp/go-cty/cty"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/diag"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/validation"
+)
+
+// jdbcInputTypeString is the only input type the service supports. It is sent explicitly and not exposed in the schema.
+const jdbcInputTypeString = "string"
+
+var (
+	jdbcInputNameRegex       = regexp.MustCompile(`^[a-zA-Z_][a-zA-Z0-9_]*$`)
+	jdbcInputExpressionRegex = regexp.MustCompile(`<\+`)
 )
 
 func ResourceConnectorJDBC() *schema.Resource {
@@ -20,6 +30,7 @@ func ResourceConnectorJDBC() *schema.Resource {
 		UpdateContext: resourceConnectorJDBCCreateOrUpdate,
 		DeleteContext: resourceConnectorDelete,
 		Importer:      helpers.MultiLevelResourceImporter,
+		CustomizeDiff: validateJDBCInputsDiff,
 
 		Schema: map[string]*schema.Schema{
 			"url": {
@@ -32,6 +43,27 @@ func ResourceConnectorJDBC() *schema.Resource {
 				Type:        schema.TypeSet,
 				Optional:    true,
 				Elem:        &schema.Schema{Type: schema.TypeString},
+			},
+			"inputs": {
+				Description: "Inputs that the URL can reference as `<+dbInstanceInputs.<name>>`. Values are supplied per database instance through `connector_inputs` on `harness_platform_db_instance`; an input without a value on the instance falls back to its `default`.",
+				Type:        schema.TypeSet,
+				Optional:    true,
+				Elem: &schema.Resource{
+					Schema: map[string]*schema.Schema{
+						"name": {
+							Description:  "Name of the input, referenced in the URL as `<+dbInstanceInputs.<name>>`. Must start with a letter or underscore, followed by letters, digits or underscores.",
+							Type:         schema.TypeString,
+							Required:     true,
+							ValidateFunc: validation.StringMatch(jdbcInputNameRegex, "must start with a letter or underscore, followed by letters, digits or underscores"),
+						},
+						"default": {
+							Description:  "Default value used when a database instance does not set this input. Plain text; must not contain `<+`.",
+							Type:         schema.TypeString,
+							Optional:     true,
+							ValidateFunc: validation.StringDoesNotMatch(jdbcInputExpressionRegex, "must not contain `<+`; input values are plain text, not expressions"),
+						},
+					},
+				},
 			},
 			"credentials": {
 				Description: "The credentials to use for the database server.",
@@ -329,7 +361,10 @@ func resourceConnectorJDBCRead(ctx context.Context, d *schema.ResourceData, meta
 }
 
 func resourceConnectorJDBCCreateOrUpdate(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
-	conn := buildConnectorJDBC(d)
+	conn, buildErr := buildConnectorJDBC(d)
+	if buildErr != nil {
+		return diag.FromErr(buildErr)
+	}
 
 	newConn, err := resourceConnectorCreateOrUpdateBase(ctx, d, meta, conn)
 	if err != nil {
@@ -343,7 +378,7 @@ func resourceConnectorJDBCCreateOrUpdate(ctx context.Context, d *schema.Resource
 	return nil
 }
 
-func buildConnectorJDBC(d *schema.ResourceData) *nextgen.ConnectorInfo {
+func buildConnectorJDBC(d *schema.ResourceData) (*nextgen.ConnectorInfo, error) {
 	config := d.Get("credentials").([]interface{})[0].(map[string]interface{})
 	authType := config["auth_type"].(string)
 
@@ -478,12 +513,101 @@ func buildConnectorJDBC(d *schema.ResourceData) *nextgen.ConnectorInfo {
 		connector1.JDBC.DelegateSelectors = utils.InterfaceSliceToStringSlice(attr.(*schema.Set).List())
 	}
 
-	return connector1
+	inputs, err := expandJDBCInputs(d.Get("inputs").(*schema.Set).List())
+	if err != nil {
+		return nil, err
+	}
+	connector1.JDBC.Inputs = inputs
+
+	return connector1, nil
+}
+
+// validateJDBCInputsDiff reports duplicate input names at plan time by reusing expandJDBCInputs. The check is
+// skipped while the inputs, or any input name, is not yet known (for example when it comes from another
+// resource's output); it then runs at apply time in buildConnectorJDBC.
+func validateJDBCInputsDiff(_ context.Context, d *schema.ResourceDiff, _ interface{}) error {
+	if !d.NewValueKnown("inputs") {
+		return nil
+	}
+	if !jdbcInputNamesKnown(d.GetRawConfig()) {
+		return nil
+	}
+	set, ok := d.Get("inputs").(*schema.Set)
+	if !ok {
+		return nil
+	}
+	_, err := expandJDBCInputs(set.List())
+	return err
+}
+
+// jdbcInputNamesKnown reports whether the `inputs` attribute and every input's `name` are known in the raw
+// configuration. Unknown nested values are not always visible through ResourceDiff.NewValueKnown.
+func jdbcInputNamesKnown(config cty.Value) bool {
+	if config.IsNull() || !config.IsKnown() || !config.Type().IsObjectType() || !config.Type().HasAttribute("inputs") {
+		return true
+	}
+	inputs := config.GetAttr("inputs")
+	if inputs.IsNull() {
+		return true
+	}
+	if !inputs.IsKnown() {
+		return false
+	}
+	for it := inputs.ElementIterator(); it.Next(); {
+		_, block := it.Element()
+		if block.IsNull() {
+			continue
+		}
+		if !block.IsKnown() || !block.GetAttr("name").IsKnown() {
+			return false
+		}
+	}
+	return true
+}
+
+// expandJDBCInputs converts the `inputs` blocks into the connector's map of input name to definition.
+// It returns nil when no inputs are configured, so the field is omitted from the request.
+func expandJDBCInputs(inputs []interface{}) (map[string]nextgen.InputDefinition, error) {
+	if len(inputs) == 0 {
+		return nil, nil
+	}
+	result := make(map[string]nextgen.InputDefinition, len(inputs))
+	for _, raw := range inputs {
+		input, ok := raw.(map[string]interface{})
+		if !ok {
+			continue
+		}
+		name, _ := input["name"].(string)
+		if _, exists := result[name]; exists {
+			return nil, fmt.Errorf("duplicate JDBC connector input name %q", name)
+		}
+		defaultValue, _ := input["default"].(string)
+		result[name] = nextgen.InputDefinition{
+			Type_:    jdbcInputTypeString,
+			Default_: defaultValue,
+		}
+	}
+	return result, nil
+}
+
+// flattenJDBCInputs converts the connector's inputs into `inputs` blocks.
+func flattenJDBCInputs(inputs map[string]nextgen.InputDefinition) []interface{} {
+	result := make([]interface{}, 0, len(inputs))
+	for name, input := range inputs {
+		result = append(result, map[string]interface{}{
+			"name":    name,
+			"default": input.Default_,
+		})
+	}
+	return result
 }
 
 func readConnectorJDBC(d *schema.ResourceData, connector *nextgen.ConnectorInfo) error {
 	d.Set("url", connector.JDBC.Url)
 	d.Set("delegate_selectors", connector.JDBC.DelegateSelectors)
+	if err := d.Set("inputs", flattenJDBCInputs(connector.JDBC.Inputs)); err != nil {
+		return err
+	}
 	switch connector.JDBC.Auth.Type_ {
 	case nextgen.JDBCAuthTypes.UsernamePassword:
 		useFirstClassUserAndPasswordVars := false

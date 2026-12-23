@@ -54,6 +54,12 @@ func DataSourceDBInstance() *schema.Resource {
 				Type:        schema.TypeMap,
 				Optional:    true,
 			},
+			"connector_inputs": {
+				Description: "Values for the inputs defined on the JDBC connector, keyed by input name. The connector URL references them as `<+dbInstanceInputs.<name>>`.",
+				Type:        schema.TypeMap,
+				Computed:    true,
+				Elem:        &schema.Schema{Type: schema.TypeString},
+			},
 		},
 	}
 
@@ -97,4 +103,5 @@ func readDataSourceDBInstance(d *schema.ResourceData, dbInstance *dbops.DbInstan
 	d.Set("context", dbInstance.Context)
 
 	d.Set("substitute_properties", dbInstance.SubstituteProperties)
+	d.Set("connector_inputs", dbInstance.ConnectorInputs)
 }

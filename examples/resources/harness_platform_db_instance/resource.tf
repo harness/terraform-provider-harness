@@ -40,3 +40,20 @@ resource "harness_platform_db_instance" "with_git_tag" {
   connector  = "jdbcConnector"
   context    = "ctx"
 }
+# Setting values for the inputs used in the JDBC connector URL
+# (e.g. url = "jdbc:postgresql://<+dbInstanceInputs.host>:5432/<+dbInstanceInputs.dbname>")
+resource "harness_platform_db_instance" "with_connector_inputs" {
+  identifier = "identifier"
+  org_id     = "org_id"
+  project_id = "project_id"
+  name       = "name"
+  tags       = ["foo:bar", "bar:foo"]
+  schema     = "schema1"
+  branch     = "main"
+  connector  = "jdbcConnectorWithInputs"
+
+  connector_inputs = {
+    host   = "orders-db.example.com"
+    dbname = "orders"
+  }
+}
