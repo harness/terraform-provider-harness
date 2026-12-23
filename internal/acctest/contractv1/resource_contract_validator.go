@@ -6,7 +6,12 @@ import (
 )
 
 // Validate applies v1 validation rules to the contract.
-func (c ResourceAccTestContractV1) Validate() error {
+func (c ResourceAccTestContractV1) Validate() error { return c.validate(true) }
+
+func (c ResourceAccTestContractV1) validate(full bool) error {
+	if !full && len(c.Definitions) == 0 && len(c.CustomTests) == 0 {
+		return fmt.Errorf("at least one scenario is required")
+	}
 	if c.GetSerializerKey == nil || c.GetRequiredEnv == nil {
 		return fmt.Errorf("GetSerializerKey and GetRequiredEnv are required")
 	}
@@ -16,6 +21,14 @@ func (c ResourceAccTestContractV1) Validate() error {
 	known := map[TestName]bool{}
 	for _, n := range TestOrder {
 		known[n] = true
+	}
+	if !full {
+		known[TestAutoImportResource] = true
+		known[TestLifecycleWithImport] = true
+		known[TestPlanAfterExternalDelete] = true
+	}
+	if err := validateCustomTests(c.CustomTests, known); err != nil {
+		return err
 	}
 	seen := map[TestName]bool{}
 	for _, d := range c.Definitions {
@@ -36,6 +49,9 @@ func (c ResourceAccTestContractV1) Validate() error {
 			return err
 		}
 	}
+	if !full {
+		return nil
+	}
 	for _, n := range TestOrder {
 		if !seen[n] {
 			return fmt.Errorf("missing declaration for %q", n)
@@ -55,6 +71,24 @@ func (d ContractDefinition) validateSupported() error {
 		return err
 	}
 	switch d.TestName {
+	case TestLifecycleWithImport:
+		if err := validateImportResourceTest(d, require); err != nil {
+			return err
+		}
+		return validateCreateUpdateDeleteResourceTest(d, require)
+	case TestPlanAfterExternalDelete:
+		if err := validateCreateResourceTest(d, require); err != nil {
+			return err
+		}
+		return validateExternalActionResourceTest(d, require)
+	case TestAutoImportResource:
+		if err := require(d.ExternalAction != nil, "ExternalAction"); err != nil {
+			return err
+		}
+		if err := require(d.ExpectError != nil, "ExpectError"); err != nil {
+			return err
+		}
+		return require(d.Verifiers.VerifyUpdated != nil, "Verifiers.VerifyUpdated")
 	case TestCreateResource:
 		return validateCreateResourceTest(d, require)
 	case TestReadResource:

@@ -5,18 +5,18 @@ import (
 	"strings"
 )
 
-func (c DataSourceAccTestContractV1) Validate() error {
+func (c DataSourceAccTestContractV1) Validate() error { return c.validate(true) }
+
+func (c DataSourceAccTestContractV1) validate(full bool) error {
+	if !full && len(c.Definitions) == 0 && len(c.CustomTests) == 0 {
+		return fmt.Errorf("at least one scenario is required")
+	}
 	if c.GetSerializerKey == nil || c.GetRequiredEnv == nil || c.TestCase == nil {
 		return fmt.Errorf("GetSerializerKey, GetRequiredEnv and TestCase are required")
 	}
 	known, seen := map[TestName]bool{}, map[TestName]bool{}
 	for _, n := range DataSourceTestOrder {
 		known[n] = true
-	}
-	for _, n := range c.DebugSettings.RunOnlyTests {
-		if !known[n] {
-			return fmt.Errorf("unknown debug test %q", n)
-		}
 	}
 	for _, d := range c.Definitions {
 		if !known[d.TestName] || seen[d.TestName] {
@@ -32,6 +32,20 @@ func (c DataSourceAccTestContractV1) Validate() error {
 		if err := d.validateSupported(); err != nil {
 			return err
 		}
+	}
+	if err := validateCustomTests(c.CustomTests, known); err != nil {
+		return err
+	}
+	for _, test := range c.CustomTests {
+		known[test.Name] = true
+	}
+	for _, n := range c.DebugSettings.RunOnlyTests {
+		if !known[n] {
+			return fmt.Errorf("unknown debug test %q", n)
+		}
+	}
+	if !full {
+		return nil
 	}
 	for _, n := range DataSourceTestOrder {
 		if !seen[n] {

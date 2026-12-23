@@ -57,13 +57,20 @@ func handleDataSourceReadOp(def DataSourceProviderDefinition, ctx context.Contex
 	if err != nil {
 		return diag.FromErr(fmt.Errorf("derive data source ID: %w", err))
 	}
-	if id == "" {
-		return diag.Errorf("derive data source ID: empty ID")
-	}
 	if def.ApplyStateMappings != nil {
 		if err := def.ApplyStateMappings(observed, d); err != nil {
 			return diag.FromErr(fmt.Errorf("map data source state: %w", err))
 		}
+	}
+	// Name lookups can resolve the ID only after mapping the remote identifier.
+	if id == "" && def.ApplyStateMappings != nil {
+		id, err = def.GetResourceID(d)
+		if err != nil {
+			return diag.FromErr(fmt.Errorf("derive data source ID: %w", err))
+		}
+	}
+	if id == "" {
+		return diag.Errorf("derive data source ID: empty ID")
 	}
 	if err := ctx.Err(); err != nil {
 		return diag.FromErr(err)

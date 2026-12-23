@@ -13,14 +13,19 @@ Data source for retrieving a Harness project.
 ## Example Usage
 
 ```terraform
-data "harness_platform_project" "example_by_id" {
-  identifier = "identifier"
-  org_id     = "org_id"
+# Both lookup forms require the parent organization.
+data "harness_platform_project" "by_id" {
+  identifier = "payments"
+  org_id     = "engineering"
 }
 
-data "harness_platform_project" "example_by_name" {
-  name   = "name"
-  org_id = "org_id"
+data "harness_platform_project" "by_name" {
+  name   = "Payments"
+  org_id = "engineering"
+}
+
+output "project_modules" {
+  value = data.harness_platform_project.by_id.modules
 }
 ```
 

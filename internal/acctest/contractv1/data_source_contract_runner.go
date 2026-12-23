@@ -10,7 +10,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/resource"
 )
 
-func (c DataSourceAccTestContractV1) run(t *testing.T) {
+func (c DataSourceAccTestContractV1) run(t *testing.T, order []TestName) {
 	t.Helper()
 	if os.Getenv("TF_ACC") != "1" {
 		t.Skip("set TF_ACC=1")
@@ -49,7 +49,7 @@ func (c DataSourceAccTestContractV1) run(t *testing.T) {
 			only[n] = true
 		}
 	}
-	for _, n := range DataSourceTestOrder {
+	for _, n := range order {
 		if len(only) > 0 && !only[n] {
 			continue
 		}
@@ -59,6 +59,7 @@ func (c DataSourceAccTestContractV1) run(t *testing.T) {
 		}
 		c.executeContractDefinition(t, d)
 	}
+	runCustomTests(t, c.CustomTests, only, c.TestCase)
 }
 
 func (c DataSourceAccTestContractV1) executeContractDefinition(t *testing.T, d DataSourceContractDefinition) {

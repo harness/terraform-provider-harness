@@ -9,10 +9,16 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
+	"slices"
+	"strings"
 	"time"
 
+	"github.com/harness/terraform-provider-harness/internal"
+	"github.com/hashicorp/go-cty/cty"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/diag"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
+	"github.com/hashicorp/terraform-plugin-sdk/v2/terraform"
 )
 
 // ResourceState is opaque: the resource implementation owns its shape.
@@ -91,7 +97,7 @@ type (
 
 	// ResourceStateComparatorFn compares desired and observed state; returns true when they have converged.
 	ResourceStateComparatorFn func(desired, observed ResourceState) (bool, error)
-	// ResourceIDFn derives a nonempty Terraform resource ID after a successful create API call.
+	// ResourceIDFn derives a nonempty Terraform ID from configuration or mapped state.
 	// It must not set the resource ID itself. An error means identity could not be established;
 	// the remote resource may already exist.
 	ResourceIDFn func(*schema.ResourceData) (string, error)
@@ -252,14 +258,30 @@ type ResourceOpDefinition struct {
 // CreateOpApiDefinition describes the Create operation.
 type CreateOpApiDefinition struct {
 	ResourceOpDefinition
-	// GetResourceID derives the Terraform resource ID from schema state after a successful create.
+	// GetResourceID is used after create and, for discovery, before create and after mapping remote state.
 	GetResourceID ResourceIDFn
 }
+
+// ResourceNotFound signals confirmed absence during a managed read.
+// Return &ResourceNotFound{Err: cause} only when the resource is known to be absent.
+type ResourceNotFound struct {
+	Err error
+}
+
+func (e *ResourceNotFound) Error() string {
+	if e.Err != nil {
+		return e.Err.Error()
+	}
+	return "resource not found"
+}
+
+func (e *ResourceNotFound) Unwrap() error { return e.Err }
 
 // ReadOpApiDefinition describes the Read operation.
 type ReadOpApiDefinition struct {
 	ReadApiCallerFn ReadApiCallerFn
-	// HandleNotFoundFn evaluates a successful remote observation.
+	// HandleNotFoundFn optionally classifies a successful observation.
+	// Readers returning *ResourceNotFound can omit this callback.
 	// Return true only when the managed resource is confirmed absent.
 	// The framework then clears its ID. Unknown existence is not absence.
 	HandleNotFoundFn func(ResourceState) bool
@@ -323,7 +345,10 @@ func NewResourceProvider(def ResourceProviderDefinition) (*schema.Resource, erro
 
 func setResourceProviderHandlers(r *schema.Resource, def ResourceProviderDefinition) {
 	if def.Create.ApiCallerFn != nil {
-		r.CreateContext = setCreateOpHandler(def.Create)
+		r.CreateContext = setCreateOpHandler(def)
+		if def.supportsDiscovery() {
+			r.CustomizeDiff = def.diffIfExists
+		}
 	} else {
 		r.CreateContext = notImplementedHandler("create")
 	}
@@ -350,10 +375,242 @@ func notImplementedHandler(op string) func(context.Context, *schema.ResourceData
 	}
 }
 
-func setCreateOpHandler(op CreateOpApiDefinition) schema.CreateContextFunc {
-	return func(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
-		return handleCreateOp(op, ctx, d, meta)
+// Keep asynchronous resources on their existing create and poll lifecycle.
+func (def ResourceProviderDefinition) supportsDiscovery() bool {
+	return def.Create.ApiOpModel == SyncApiOp && def.Create.GetResourceID != nil &&
+		def.Import.ImporterFn != nil && def.Read.ReadApiCallerFn != nil &&
+		def.Read.ApplyStateMappings != nil
+}
+
+func (def ResourceProviderDefinition) validateResourceID(d *schema.ResourceData, expected string) error {
+	actual, err := def.Create.GetResourceID(d)
+	if err != nil {
+		return err
 	}
+	if actual != expected || d.Id() != expected {
+		return fmt.Errorf("unexpected remote ID for %s", expected)
+	}
+	return nil
+}
+
+func setCreateOpHandler(def ResourceProviderDefinition) schema.CreateContextFunc {
+	discover := def.supportsDiscovery()
+	return func(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
+		session, ok := meta.(*internal.Session)
+		if ok && session != nil && session.ImportStrategy != "" &&
+			discover && d.Id() == "" {
+			return handleSafeImportOp(def, ctx, d, session)
+		}
+
+		return handleCreateOp(def.Create, ctx, d, meta)
+	}
+}
+
+func handleSafeImportOp(def ResourceProviderDefinition, ctx context.Context,
+	d *schema.ResourceData, session *internal.Session) diag.Diagnostics {
+
+	if session.ImportStrategy != internal.ImportStrategyAutoImportIfExists &&
+		session.ImportStrategy != internal.ImportStrategyDiffIfExists {
+		return diag.Errorf("invalid import_strategy %q", session.ImportStrategy)
+	}
+
+	patchedConfigData, changed, err := def.getPatchedConfigForImport(ctx, d.Get, d.GetRawConfig(), session)
+	if err != nil {
+		return diag.FromErr(err)
+	}
+
+	if patchedConfigData == nil {
+		return handleCreateOp(def.Create, ctx, d, session)
+	}
+	id := patchedConfigData.Id()
+
+	if changed {
+		if def.Update.ApiCallerFn == nil {
+			return diag.Errorf("cannot reconcile %s: update is not supported", id)
+		}
+		if diags := handleUpdateOp(def.Update, ctx, patchedConfigData, session); diags.HasError() {
+			return diags
+		}
+		if err := def.validateResourceID(patchedConfigData, id); err != nil {
+			return diag.FromErr(err)
+		}
+	}
+
+	// Publish the ID only after the read and any update have succeeded.
+	for key := range def.Schema {
+		if err := d.Set(key, patchedConfigData.Get(key)); err != nil {
+			return diag.FromErr(err)
+		}
+	}
+	markResourceForStateUpsert(d, id)
+	return nil
+}
+
+func (def ResourceProviderDefinition) diffIfExists(ctx context.Context, d *schema.ResourceDiff, meta interface{}) error {
+	session, ok := meta.(*internal.Session)
+	if !ok || session == nil || session.ImportStrategy != internal.ImportStrategyDiffIfExists || d.Id() != "" {
+		return nil
+	}
+	// Unknown expressions are checked again when Create runs.
+	raw := d.GetRawConfig()
+	if !raw.IsNull() && !raw.IsWhollyKnown() {
+		return nil
+	}
+	for key, f := range def.Schema {
+		if !f.Computed && !d.NewValueKnown(key) {
+			return nil
+		}
+	}
+	_, _, err := def.getPatchedConfigForImport(ctx, d.Get, raw, session)
+	return err
+}
+
+// getPatchedConfigForImport prepares state for adoption or reports the diff.
+// A nil result without an error means the remote resource is confirmed absent.
+func (def ResourceProviderDefinition) getPatchedConfigForImport(ctx context.Context,
+	get func(string) interface{}, raw cty.Value, session *internal.Session) (*schema.ResourceData, bool, error) {
+	// Omit CustomizeDiff to avoid recursively triggering discovery.
+	resource := &schema.Resource{Schema: def.Schema}
+	desiredConfigData, err := def.getDesiredConfigData(resource, get)
+	if err != nil {
+		return nil, false, err
+	}
+
+	remoteConfigData, err := def.getRemoteConfigData(ctx, resource, desiredConfigData, session)
+	if err != nil || remoteConfigData == nil {
+		return nil, false, err
+	}
+
+	desiredConfig := resourceConfig(resource, get, raw)
+	return def.getPatchedConfigData(ctx, resource, remoteConfigData, desiredConfig, session)
+}
+
+func (def ResourceProviderDefinition) getDesiredConfigData(resource *schema.Resource, get func(string) interface{}) (*schema.ResourceData, error) {
+	desiredConfigData := resource.Data(nil)
+	for key, field := range def.Schema {
+		if field.Computed && !field.Optional {
+			continue
+		}
+		if err := desiredConfigData.Set(key, get(key)); err != nil {
+			return nil, err
+		}
+	}
+	id, err := def.Create.GetResourceID(desiredConfigData)
+	if err != nil {
+		return nil, err
+	}
+	if id == "" {
+		return nil, fmt.Errorf("cannot discover resource without a complete identity")
+	}
+	desiredConfigData.SetId(id)
+	return desiredConfigData, nil
+}
+
+func (def ResourceProviderDefinition) getRemoteConfigData(ctx context.Context, resource *schema.Resource, desiredConfigData *schema.ResourceData, session *internal.Session) (*schema.ResourceData, error) {
+	id := desiredConfigData.Id()
+	// Keep desired values out of observed state so unmapped fields cannot mask drift.
+	remoteConfigData := resource.Data(nil)
+	remoteConfigData.SetId(id)
+	if diags := readIntoState(def.Read, ctx, desiredConfigData, remoteConfigData, session); diags.HasError() {
+		return nil, fmt.Errorf("discover %s: %s", id, diags[0].Summary)
+	}
+	if remoteConfigData.Id() == "" {
+		return nil, nil
+	}
+	if err := def.validateResourceID(remoteConfigData, id); err != nil {
+		return nil, err
+	}
+	return remoteConfigData, nil
+}
+
+func (def ResourceProviderDefinition) getPatchedConfigData(ctx context.Context,
+	resource *schema.Resource, remoteConfigData *schema.ResourceData,
+	desiredConfig *terraform.ResourceConfig, session *internal.Session) (*schema.ResourceData, bool, error) {
+	id := remoteConfigData.Id()
+	// Let the SDK compute the patch against observed state. Update callbacks
+	// then see the real old and new values through GetChange and HasChange.
+	state := remoteConfigData.State()
+	diff, err := resource.SimpleDiff(ctx, state, desiredConfig, session)
+	if err != nil {
+		return nil, false, err
+	}
+	patchedConfigData, err := schema.InternalMap(def.Schema).Data(state, diff)
+	if err != nil {
+		return nil, false, err
+	}
+	if session.ImportStrategy == internal.ImportStrategyDiffIfExists {
+		return nil, false, fmt.Errorf("diff_if_exists: %s already exists in Harness (remote -> HCL)\n%s",
+			id, def.describeChanges(patchedConfigData))
+	}
+	if diff.RequiresNew() {
+		return nil, false, fmt.Errorf("cannot adopt %s: configuration requires replacement", id)
+	}
+	if diff.Empty() {
+		return remoteConfigData, false, nil
+	}
+	return patchedConfigData, true, nil
+}
+
+func resourceConfig(r *schema.Resource, get func(string) interface{}, raw cty.Value) *terraform.ResourceConfig {
+	if !raw.IsNull() && raw.IsWhollyKnown() && raw.Type().IsObjectType() {
+		return terraform.NewResourceConfigShimmed(raw, r.CoreConfigSchema())
+	}
+	// Legacy SDK callers may supply only the resolved field values.
+	values := map[string]interface{}{}
+	for key, f := range r.Schema {
+		if f.Computed && !f.Optional {
+			continue
+		}
+		value := get(key)
+		if set, ok := value.(*schema.Set); ok {
+			value = set.List()
+		}
+		values[key] = value
+	}
+	return terraform.NewResourceConfigRaw(values)
+}
+
+func (def ResourceProviderDefinition) describeChanges(d *schema.ResourceData) string {
+	var changes []string
+	for _, key := range slices.Sorted(maps.Keys(def.Schema)) {
+		field := def.Schema[key]
+		if field.Computed && !field.Optional || !d.HasChange(key) {
+			continue
+		}
+		before, after := d.GetChange(key)
+		if field.Sensitive || field.WriteOnly {
+			changes = append(changes, key+": (sensitive value changed)")
+			continue
+		}
+		switch field.Type {
+		case schema.TypeString:
+			changes = append(changes, fmt.Sprintf("%s: %q -> %q", key, before, after))
+		case schema.TypeSet:
+			elem, ok := field.Elem.(*schema.Schema)
+			if ok && elem.Type == schema.TypeString && !elem.Sensitive {
+				changes = append(changes, fmt.Sprintf("%s: %q -> %q", key, sortedStrings(before), sortedStrings(after)))
+			} else {
+				changes = append(changes, key+": (changed)")
+			}
+		case schema.TypeList, schema.TypeMap:
+			changes = append(changes, key+": (changed)")
+		default:
+			changes = append(changes, fmt.Sprintf("%s: %v -> %v", key, before, after))
+		}
+	}
+	if len(changes) == 0 {
+		return "no configuration differences"
+	}
+	return strings.Join(changes, "\n")
+}
+
+func sortedStrings(value interface{}) []string {
+	var values []string
+	for _, v := range value.(*schema.Set).List() {
+		values = append(values, v.(string))
+	}
+	slices.Sort(values)
+	return values
 }
 
 func setReadOpHandler(op ReadOpApiDefinition) schema.ReadContextFunc {
@@ -407,11 +664,34 @@ func handleCreateOp(op CreateOpApiDefinition, ctx context.Context, d *schema.Res
 }
 
 func handleReadOp(op ReadOpApiDefinition, ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
-	observed, err := op.ReadApiCallerFn(ctx, d, meta, op.ProviderImplData)
+	return readIntoState(op, ctx, d, d, meta)
+}
+
+// read returns found=false without an error only for confirmed absence.
+func (op ReadOpApiDefinition) read(ctx context.Context, input *schema.ResourceData, meta interface{}) (ResourceState, bool, error) {
+	observed, err := op.ReadApiCallerFn(ctx, input, meta, op.ProviderImplData)
+	if err != nil {
+		var missing *ResourceNotFound
+		if errors.As(err, &missing) {
+			return nil, false, nil
+		}
+		return nil, false, err
+	}
+	if op.HandleNotFoundFn != nil && op.HandleNotFoundFn(observed) {
+		return nil, false, nil
+	}
+	if observed == nil {
+		return nil, false, errors.New("read returned empty state without confirming resource absence")
+	}
+	return observed, true, nil
+}
+
+func readIntoState(op ReadOpApiDefinition, ctx context.Context, input, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
+	observed, found, err := op.read(ctx, input, meta)
 	if err != nil {
 		return diag.FromErr(fmt.Errorf("read remote resource: %w", err))
 	}
-	if op.HandleNotFoundFn != nil && op.HandleNotFoundFn(observed) {
+	if !found {
 		markResourceForStateRemoval(d)
 		return nil
 	}
@@ -463,8 +743,8 @@ func handleDeleteOp(op DeleteOpApiDefinition, ctx context.Context, d *schema.Res
 		if _, err := pollUntilConverged(ctx, d, meta, desired, *op.PollDefinition, op.ProviderImplData); err != nil {
 			return diag.FromErr(fmt.Errorf("delete API succeeded; converge resource: %w", err))
 		}
-		markResourceForStateRemoval(d)
 	}
+	markResourceForStateRemoval(d)
 	return nil
 }
 
@@ -477,11 +757,11 @@ func applyConvergedState(canReturnResourceState bool, observed ResourceState, re
 		}
 		return nil
 	}
-	observed, err := readDef.ReadApiCallerFn(ctx, d, meta, readDef.ProviderImplData)
+	observed, found, err := readDef.read(ctx, d, meta)
 	if err != nil {
 		return diag.FromErr(fmt.Errorf("%s API succeeded; read after converge: %w", opName, err))
 	}
-	if readDef.HandleNotFoundFn != nil && readDef.HandleNotFoundFn(observed) {
+	if !found {
 		markResourceForStateRemoval(d)
 		return nil
 	}
@@ -522,9 +802,6 @@ func validateCreateOp(op CreateOpApiDefinition) error {
 	if op.ApiOpModel != AsyncApiOp && op.ApiOpModel != SyncApiOp {
 		return errors.New("ApiOpModel must be set")
 	}
-	if op.ApiOpModel == SyncApiOp {
-		return errors.New("SyncApiOp is not implemented for create")
-	}
 	if op.ApiOpModel == AsyncApiOp {
 		if op.DesiredState.ToStateFromSourceFn == nil {
 			return errors.New("DesiredState.ToStateFromSourceFn is required for AsyncApiOp")
@@ -543,9 +820,6 @@ func validateUpdateOp(op UpdateOpApiDefinition) error {
 	if op.ApiOpModel != AsyncApiOp && op.ApiOpModel != SyncApiOp {
 		return errors.New("ApiOpModel must be set")
 	}
-	if op.ApiOpModel == SyncApiOp {
-		return errors.New("SyncApiOp is not implemented for update")
-	}
 	if op.ApiOpModel == AsyncApiOp {
 		if op.DesiredState.ToStateFromSourceFn == nil {
 			return errors.New("DesiredState.ToStateFromSourceFn is required for AsyncApiOp")
@@ -563,9 +837,6 @@ func validateUpdateOp(op UpdateOpApiDefinition) error {
 func validateDeleteOp(op DeleteOpApiDefinition) error {
 	if op.ApiOpModel != AsyncApiOp && op.ApiOpModel != SyncApiOp {
 		return errors.New("ApiOpModel must be set")
-	}
-	if op.ApiOpModel == SyncApiOp {
-		return errors.New("SyncApiOp is not implemented for delete")
 	}
 	if op.ApiOpModel == AsyncApiOp {
 		if op.DesiredState.ToStateFromSourceFn == nil {

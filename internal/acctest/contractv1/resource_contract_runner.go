@@ -89,6 +89,12 @@ func (c ResourceAccTestContractV1) executeContractDefinition(t *testing.T, d Con
 			runTimeoutResourceTest(t, &tc, d)
 		case TestImportNonExistentResource:
 			runImportNonExistentResourceTest(t, &tc, d)
+		case TestLifecycleWithImport:
+			runLifecycleWithImportTest(t, &tc, d)
+		case TestPlanAfterExternalDelete:
+			runPlanAfterExternalDeleteTest(t, &tc, d)
+		case TestAutoImportResource:
+			runAutoImportResourceTest(t, &tc, d)
 		}
 		t.Logf("[contractv1] %s: running resource.Test with %d steps", d.TestName, len(tc.Steps))
 		resource.Test(t, tc)
@@ -100,7 +106,7 @@ func (c ResourceAccTestContractV1) executeContractDefinition(t *testing.T, d Con
 	})
 }
 
-func (c ResourceAccTestContractV1) run(t *testing.T) {
+func (c ResourceAccTestContractV1) run(t *testing.T, order []TestName) {
 	t.Helper()
 	c.prerequisites(t)
 	key := c.GetSerializerKey()
@@ -129,13 +135,14 @@ func (c ResourceAccTestContractV1) run(t *testing.T) {
 	for _, n := range c.DebugSettings.RunOnlyTests {
 		only[n] = true
 	}
-	for _, n := range TestOrder {
+	for _, n := range order {
 		d, _ := c.Definition(n)
 		if len(only) > 0 && !only[n] {
 			continue
 		}
 		c.executeContractDefinition(t, d)
 	}
+	runCustomTests(t, c.CustomTests, only, c.TestCase)
 }
 
 func runCreateResourceTest(_ *testing.T, tc *resource.TestCase, d ContractDefinition) {
@@ -173,7 +180,7 @@ func runCreateUpdateDeleteResourceTest(_ *testing.T, tc *resource.TestCase, d Co
 	}
 }
 
-func runImportResourceTest(_ *testing.T, tc *resource.TestCase, d ContractDefinition) {
+func importResourceStep(d ContractDefinition) resource.TestStep {
 	importStep := resource.TestStep{
 		ResourceName:            d.ResourceName,
 		ImportState:             true,
@@ -183,7 +190,11 @@ func runImportResourceTest(_ *testing.T, tc *resource.TestCase, d ContractDefini
 	if d.GetImportID != nil {
 		importStep.ImportStateId = d.GetImportID()
 	}
-	tc.Steps = []resource.TestStep{{Config: d.GetTerraformConfig()}, importStep}
+	return importStep
+}
+
+func runImportResourceTest(_ *testing.T, tc *resource.TestCase, d ContractDefinition) {
+	tc.Steps = []resource.TestStep{{Config: d.GetTerraformConfig()}, importResourceStep(d)}
 }
 
 func runIdempotencyResourceTest(_ *testing.T, tc *resource.TestCase, d ContractDefinition) {
@@ -261,5 +272,39 @@ func runImportNonExistentResourceTest(_ *testing.T, tc *resource.TestCase, d Con
 			ImportStateId: d.GetImportID(),
 			ExpectError:   d.ExpectError,
 		},
+	}
+}
+
+func runLifecycleWithImportTest(t *testing.T, tc *resource.TestCase, d ContractDefinition) {
+	runCreateUpdateDeleteResourceTest(t, tc, d)
+	tc.Steps = append(tc.Steps, importResourceStep(d))
+}
+
+func runPlanAfterExternalDeleteTest(t *testing.T, tc *resource.TestCase, d ContractDefinition) {
+	tc.CheckDestroy = d.Verifiers.VerifyDeleted
+	runCreateResourceTest(t, tc, d)
+	tc.Steps = append(tc.Steps, resource.TestStep{
+		Config:             d.GetTerraformConfig(),
+		PlanOnly:           true,
+		ExpectNonEmptyPlan: true,
+		PreConfig: func() {
+			if err := d.ExternalAction(); err != nil {
+				t.Fatalf("delete external resource: %v", err)
+			}
+		},
+	})
+}
+
+func runAutoImportResourceTest(t *testing.T, tc *resource.TestCase, d ContractDefinition) {
+	tc.CheckDestroy = d.Verifiers.VerifyDeleted
+	t.Setenv("HARNESS_IMPORT_STRATEGY", "auto_import_if_exists")
+	if err := d.ExternalAction(); err != nil {
+		t.Fatalf("create external resource: %v", err)
+	}
+	cfg := d.GetTerraformConfig()
+	tc.Steps = []resource.TestStep{
+		{Config: `provider "harness" { import_strategy = "diff_if_exists" }` + "\n" + cfg, PlanOnly: true, ExpectError: d.ExpectError},
+		{Config: cfg, Check: d.Verifiers.VerifyUpdated},
+		{Config: cfg, PlanOnly: true},
 	}
 }

@@ -45,7 +45,7 @@ func (p *frameworkProvider) Metadata(_ context.Context, _ provider.MetadataReque
 func (p *frameworkProvider) Schema(_ context.Context, _ provider.SchemaRequest, resp *provider.SchemaResponse) {
 	sdkSchema := Provider(p.version)().Schema
 	attrs := map[string]schema.Attribute{}
-	for _, name := range []string{"endpoint", "fme_admin_api_endpoint", "account_id", "api_key", "platform_api_key"} {
+	for _, name := range []string{"endpoint", "fme_admin_api_endpoint", "account_id", "api_key", "platform_api_key", "import_strategy"} {
 		attrs[name] = schema.StringAttribute{
 			Optional:            true,
 			MarkdownDescription: sdkSchema[name].Description,
@@ -60,6 +60,7 @@ type frameworkProviderModel struct {
 	AccountId      types.String `tfsdk:"account_id"`
 	ApiKey         types.String `tfsdk:"api_key"`
 	PlatformApiKey types.String `tfsdk:"platform_api_key"`
+	ImportStrategy types.String `tfsdk:"import_strategy"`
 }
 
 func valueOrEnv(v types.String, env string, def string) string {
@@ -86,9 +87,10 @@ func (p *frameworkProvider) Configure(ctx context.Context, req provider.Configur
 	platformApiKey := valueOrEnv(cfg.PlatformApiKey, helpers.EnvVars.PlatformApiKey.String(), "")
 
 	session := &internal.Session{
-		AccountId: accountId,
-		Endpoint:  endpoint,
-		PLClient:  newPLClient(accountId, endpoint, platformApiKey, p.version),
+		AccountId:      accountId,
+		Endpoint:       endpoint,
+		PLClient:       newPLClient(accountId, endpoint, platformApiKey, p.version),
+		ImportStrategy: valueOrEnv(cfg.ImportStrategy, "HARNESS_IMPORT_STRATEGY", ""),
 	}
 	resp.EphemeralResourceData = session
 }

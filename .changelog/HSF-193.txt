@@ -1,0 +1,3 @@
+```release-note:enhancement
+harness_platform_organization and harness_platform_project support opt-in adoption and read-only comparison of existing resources through HARNESS_IMPORT_STRATEGY.
+```

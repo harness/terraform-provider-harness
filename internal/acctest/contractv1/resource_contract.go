@@ -205,9 +205,36 @@ const (
 	       diagnostic from the import verification process.
 	*/
 	TestImportNonExistentResource TestName = "ImportNonExistentResourceTest"
+
+	/*
+	   Verify lifecycle and import in the same Terraform working directory.
+	   Must check:
+	     - Terraform creates and updates the resource.
+	     - Import reconstructs the updated state.
+	     - Destroy removes the remote resource.
+	*/
+	TestLifecycleWithImport TestName = "LifecycleWithImport"
+
+	/*
+	   Verify the plan after an external deletion.
+	   Must check:
+	     - Terraform creates the resource.
+	     - An external action deletes it.
+	     - Planning with the original configuration proposes changes.
+	*/
+	TestPlanAfterExternalDelete TestName = "PlanAfterExternalDelete"
+
+	/*
+	   Verify automatic import of an externally created resource.
+	   Must check:
+	     - A diff-only plan reports the expected diagnostic.
+	     - Apply adopts the resource and reconciles its configuration.
+	     - A subsequent plan shows no changes.
+	*/
+	TestAutoImportResource TestName = "AutoImportExternallyCreatedResource"
 )
 
-// TestOrder defines the execution order for all acceptance scenarios.
+// TestOrder defines the required scenarios for Run. RunScenarios uses the declared order.
 var TestOrder = []TestName{
 	TestCreateResource, TestReadResource, TestUpdateResource, TestDeleteResource,
 	TestCreateUpdateDeleteResource, TestImportResource, TestIdempotencyResource,
@@ -269,6 +296,8 @@ type DebugSettings struct {
 
 // ResourceAccTestContractV1 is the top-level contract a resource test file fills in.
 type ResourceAccTestContractV1 struct {
+	// CustomTests are optional and run after the standard scenarios.
+	CustomTests      []CustomTest
 	Definitions      []ContractDefinition
 	GetSerializerKey func() string
 	GetRequiredEnv   func() []string
@@ -298,5 +327,19 @@ func (c ResourceAccTestContractV1) Run(t *testing.T) {
 	if err := c.Validate(); err != nil {
 		t.Fatalf("invalid acceptance contract: %v", err)
 	}
-	c.run(t)
+	c.run(t, TestOrder)
+}
+
+// RunScenarios validates and runs just the explicitly declared cases, in order.
+// Run continues to require a complete v1 matrix for existing consumers.
+func (c ResourceAccTestContractV1) RunScenarios(t *testing.T) {
+	t.Helper()
+	if err := c.validate(false); err != nil {
+		t.Fatalf("invalid acceptance scenarios: %v", err)
+	}
+	var order []TestName
+	for _, d := range c.Definitions {
+		order = append(order, d.TestName)
+	}
+	c.run(t, order)
 }

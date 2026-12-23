@@ -2,77 +2,79 @@ package project
 
 import (
 	"context"
-	"errors"
+	"fmt"
 	"net/http"
 
-	"github.com/antihax/optional"
 	"github.com/harness/harness-go-sdk/harness/nextgen"
 	"github.com/harness/terraform-provider-harness/helpers"
 	"github.com/harness/terraform-provider-harness/internal"
-	"github.com/hashicorp/terraform-plugin-sdk/v2/diag"
+	builder "github.com/harness/terraform-provider-harness/internal/utils/resourcebuilder/v1"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 )
 
 func DataSourceProject() *schema.Resource {
-	resource := &schema.Resource{
-		Description: "Data source for retrieving a Harness project.",
-
-		ReadContext: dataSourceProjectRead,
-
-		Schema: map[string]*schema.Schema{
-			"color": {
-				Description: "Color of the project.",
-				Type:        schema.TypeString,
-				Computed:    true,
-			},
-			"modules": {
-				Description: "Modules in the project.",
-				Type:        schema.TypeSet,
-				Computed:    true,
-				Elem: &schema.Schema{
-					Type: schema.TypeString,
-				},
+	fields := map[string]*schema.Schema{
+		"color": {
+			Description: "Color of the project.",
+			Type:        schema.TypeString,
+			Computed:    true,
+		},
+		"modules": {
+			Description: "Modules in the project.",
+			Type:        schema.TypeSet,
+			Computed:    true,
+			Elem: &schema.Schema{
+				Type: schema.TypeString,
 			},
 		},
 	}
+	helpers.SetOrgLevelDataSourceSchema(fields)
 
-	helpers.SetOrgLevelDataSourceSchema(resource.Schema)
-
-	return resource
+	r, err := builder.NewDataSourceProvider(builder.DataSourceProviderDefinition{
+		Description:        "Data source for retrieving a Harness project.",
+		Schema:             fields,
+		ReadApiCallerFn:    readProjectData,
+		ApplyStateMappings: applyProjectState,
+		GetResourceID:      func(d *schema.ResourceData) (string, error) { return d.Get("identifier").(string), nil },
+	})
+	if err != nil {
+		panic(err)
+	}
+	return r
 }
 
-func dataSourceProjectRead(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
+func readProjectData(ctx context.Context, d *schema.ResourceData, meta interface{}, _ builder.ResourceProviderImplData) (builder.ResourceState, error) {
 	c, ctx := meta.(*internal.Session).GetPlatformClientWithContext(ctx)
-
-	id := d.Get("identifier").(string)
-	orgId := d.Get("org_id").(string)
-	name := d.Get("name").(string)
-
+	id, name := d.Get("identifier").(string), d.Get("name").(string)
+	var obj *nextgen.Project
+	var resp *http.Response
 	var err error
-	var proj *nextgen.ProjectResponse
-	var httpResp *http.Response
-
-	if id != "" {
-		var resp nextgen.ResponseDtoProjectResponse
-		resp, httpResp, err = c.ProjectApi.GetProject(ctx, id, c.AccountId, &nextgen.ProjectApiGetProjectOpts{OrgIdentifier: optional.NewString(orgId)})
-		proj = resp.Data
-	} else if name != "" {
-		proj, httpResp, err = c.ProjectApi.GetProjectByName(ctx, c.AccountId, orgId, name)
-	} else {
-		return diag.FromErr(errors.New("either identifier or name must be specified"))
+	switch {
+	case id != "":
+		obj, resp, err = getProject(ctx, c, id, d.Get("org_id").(string))
+	case name != "":
+		var result *nextgen.ProjectResponse
+		result, resp, err = c.ProjectApi.GetProjectByName(ctx, c.AccountId, d.Get("org_id").(string), name)
+		if result != nil {
+			obj = result.Project
+		}
+	default:
+		return nil, fmt.Errorf("either identifier or name must be specified")
 	}
-
 	if err != nil {
-		return helpers.HandleApiError(err, d, httpResp)
+		if diags := helpers.HandleApiError(err, d, resp); diags.HasError() {
+			return nil, fmt.Errorf("%s", diags[0].Summary)
+		}
+		return nil, err
 	}
-
-	if proj == nil || proj.Project == nil {
-		d.SetId("")
-		d.MarkNewResource()
-		return nil
+	if obj == nil || obj.Identifier == "" {
+		return nil, fmt.Errorf("project not found")
 	}
-
-	readProject(d, proj.Project)
-
-	return nil
+	// The builder derives the ID before applying the remaining state mappings.
+	if id == "" {
+		if err := d.Set("identifier", obj.Identifier); err != nil {
+			return nil, err
+		}
+	}
+	return obj, nil
 }

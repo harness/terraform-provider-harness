@@ -142,6 +142,8 @@ type DataSourceContractDefinition struct {
 
 // DataSourceAccTestContractV1 is the top-level contract a data source test file fills in.
 type DataSourceAccTestContractV1 struct {
+	// CustomTests are optional and run after the standard scenarios.
+	CustomTests []CustomTest
 	Definitions []DataSourceContractDefinition
 	// GetSerializerKey identifies tests that must not operate concurrently on shared fixtures.
 	GetSerializerKey func() string
@@ -173,5 +175,19 @@ func (c DataSourceAccTestContractV1) Run(t *testing.T) {
 	if err := c.Validate(); err != nil {
 		t.Fatalf("invalid data source acceptance contract: %v", err)
 	}
-	c.run(t)
+	c.run(t, DataSourceTestOrder)
+}
+
+// RunScenarios validates and runs just the explicitly declared cases, in order.
+// Run continues to require a complete v1 matrix for existing consumers.
+func (c DataSourceAccTestContractV1) RunScenarios(t *testing.T) {
+	t.Helper()
+	if err := c.validate(false); err != nil {
+		t.Fatalf("invalid acceptance scenarios: %v", err)
+	}
+	var order []TestName
+	for _, d := range c.Definitions {
+		order = append(order, d.TestName)
+	}
+	c.run(t, order)
 }

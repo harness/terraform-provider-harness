@@ -219,6 +219,15 @@ func Provider(version string) func() *schema.Provider {
 					Optional:    true,
 					DefaultFunc: schema.EnvDefaultFunc(helpers.EnvVars.PlatformApiKey.String(), nil),
 				},
+				"import_strategy": {
+					Description: "Controls automatic import for organizations and projects. Defaults to disabled. " +
+						"Use auto_import_if_exists to adopt and reconcile during apply, or diff_if_exists to stop with a comparison when found. " +
+						"This can also be set using the HARNESS_IMPORT_STRATEGY environment variable.",
+					Type:         schema.TypeString,
+					Optional:     true,
+					DefaultFunc:  schema.EnvDefaultFunc("HARNESS_IMPORT_STRATEGY", ""),
+					ValidateFunc: validateImportStrategy,
+				},
 			},
 			DataSourcesMap: map[string]*schema.Resource{
 				"harness_platform_template":                           pipeline_template.DataSourceTemplate(),
@@ -893,6 +902,9 @@ func configure(version string, p *schema.Provider) func(context.Context, *schema
 	return func(ctx context.Context, d *schema.ResourceData) (interface{}, diag.Diagnostics) {
 		var diags diag.Diagnostics
 
+		if _, errs := validateImportStrategy(d.Get("import_strategy"), "import_strategy"); len(errs) > 0 {
+			return nil, diag.FromErr(errs[0])
+		}
 		endpoint := d.Get("endpoint").(string)
 		fmeAdminAPIEndpointOverride := d.Get("fme_admin_api_endpoint").(string)
 		accountId := d.Get("account_id").(string)
@@ -940,6 +952,7 @@ func configure(version string, p *schema.Provider) func(context.Context, *schema
 		session := &internal.Session{
 			AccountId:                accountId,
 			Endpoint:                 endpoint,
+			ImportStrategy:           d.Get("import_strategy").(string),
 			CDClient:                 getCDClient(d, version),
 			PLClient:                 getPLClient(d, version),
 			Client:                   getClient(d, version),
@@ -960,4 +973,18 @@ func configure(version string, p *schema.Provider) func(context.Context, *schema
 
 		return session, diags
 	}
+}
+
+func validateImportStrategy(v interface{}, k string) (warnings []string, errors []error) {
+	val := v.(string)
+	switch val {
+	case "", internal.ImportStrategyAutoImportIfExists, internal.ImportStrategyDiffIfExists:
+		// valid
+	default:
+		errors = append(errors, fmt.Errorf(
+			"%q: invalid import_strategy %q; accepted values are %q and %q",
+			k, val, internal.ImportStrategyAutoImportIfExists, internal.ImportStrategyDiffIfExists,
+		))
+	}
+	return warnings, errors
 }
