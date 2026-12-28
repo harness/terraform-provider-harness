@@ -4,7 +4,6 @@ import (
 	"context"
 
 	"github.com/antihax/optional"
-	"github.com/harness/harness-openapi-go-client/nextgen"
 	"github.com/harness/terraform-provider-harness/helpers"
 	"github.com/harness/terraform-provider-harness/internal"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/diag"
@@ -13,7 +12,7 @@ import (
 
 func DataSourcePipeline() *schema.Resource {
 	resource := &schema.Resource{
-		Description: "Data source for retrieving a Harness pipeline.",
+		Description: "Data source for retrieving a Harness pipeline. Leave out `project_id` for an org pipeline, and both `org_id` and `project_id` for an account pipeline.",
 
 		ReadContext: dataSourcePipelineRead,
 
@@ -112,7 +111,7 @@ func DataSourcePipeline() *schema.Resource {
 		},
 	}
 
-	helpers.SetProjectLevelDataSourceSchema(resource.Schema)
+	helpers.SetMultiLevelDatasourceSchema(resource.Schema)
 
 	return resource
 }
@@ -128,17 +127,11 @@ func dataSourcePipelineRead(ctx context.Context, d *schema.ResourceData, meta in
 	commit_message := helpers.BuildField(d, "git_details.0.commit_message")
 	connector_ref := helpers.BuildField(d, "git_details.0.connector_ref")
 
-	resp, httpResp, err := c.PipelinesApi.GetPipeline(ctx,
-		org_id,
-		project_id,
-		pipeline_id,
-		&nextgen.PipelinesApiGetPipelineOpts{
-			HarnessAccount: optional.NewString(c.AccountId),
-			BranchName:     helpers.BuildField(d, "git_details.0.branch_name"),
-			ConnectorRef:   connector_ref,
-			RepoName:       helpers.BuildField(d, "git_details.0.repo_name"),
-		},
-	)
+	resp, httpResp, err := getPipeline(ctx, c, org_id, project_id, pipeline_id, pipelineGetOpts{
+		BranchName:   helpers.BuildField(d, "git_details.0.branch_name"),
+		ConnectorRef: connector_ref,
+		RepoName:     helpers.BuildField(d, "git_details.0.repo_name"),
+	})
 
 	if err != nil {
 		return helpers.HandleApiError(err, d, httpResp)

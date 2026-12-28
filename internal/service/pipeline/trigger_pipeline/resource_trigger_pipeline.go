@@ -3,11 +3,13 @@ package trigger_pipeline
 import (
 	"context"
 	"encoding/json"
+	"net/http"
 	"sort"
 	"time"
 
 	"github.com/antihax/optional"
 	pipeline_go_sdk "github.com/harness/harness-go-sdk/harness/nextgen"
+	"github.com/harness/harness-openapi-go-client/nextgen"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/diag"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
 
@@ -26,7 +28,7 @@ var nonTerminalStatuses = map[string]bool{
 
 func ResourceTriggerPipeline() *schema.Resource {
 	resource := &schema.Resource{
-		Description: "Resource for triggering a Harness pipeline execution with optional runtime inputs. Any change to `org_id`, `project_id`, `pipeline_id`, `module_type`, `input_set_yaml`, or `branch` re-runs the pipeline (recreate). `wait_for_completion` and `poll_interval_seconds` can be changed in place.",
+		Description: "Resource for triggering a Harness pipeline execution with optional runtime inputs. Set `org_id` and `project_id` for a project pipeline, only `org_id` for an org pipeline, or neither for an account pipeline. Any change to `org_id`, `project_id`, `pipeline_id`, `module_type`, `input_set_yaml`, or `branch` re-runs the pipeline (recreate). `wait_for_completion` and `poll_interval_seconds` can be changed in place.",
 
 		CreateContext: resourceTriggerPipelineCreate,
 		ReadContext:   resourceTriggerPipelineRead,
@@ -40,16 +42,17 @@ func ResourceTriggerPipeline() *schema.Resource {
 
 		Schema: map[string]*schema.Schema{
 			"org_id": {
-				Description: "Unique identifier of the organization.",
+				Description: "Unique identifier of the organization. Leave out for an account pipeline.",
 				Type:        schema.TypeString,
-				Required:    true,
+				Optional:    true,
 				ForceNew:    true,
 			},
 			"project_id": {
-				Description: "Unique identifier of the project.",
-				Type:        schema.TypeString,
-				Required:    true,
-				ForceNew:    true,
+				Description:  "Unique identifier of the project. Leave out for an account or org pipeline.",
+				Type:         schema.TypeString,
+				Optional:     true,
+				ForceNew:     true,
+				RequiredWith: []string{"org_id"},
 			},
 			"pipeline_id": {
 				Description: "Identifier of the pipeline to trigger.",
@@ -116,6 +119,10 @@ func resourceTriggerPipelineCreate(ctx context.Context, d *schema.ResourceData, 
 	projectId := d.Get("project_id").(string)
 	pipelineId := d.Get("pipeline_id").(string)
 	moduleType := d.Get("module_type").(string)
+
+	if projectId == "" {
+		return triggerScopedPipeline(ctx, d, meta, orgId, pipelineId, moduleType)
+	}
 
 	opts := &pipeline_go_sdk.ExecuteApiPostPipelineExecuteWithInputSetYamlOpts{}
 	if v, ok := d.GetOk("input_set_yaml"); ok {
@@ -261,4 +268,50 @@ func flattenOutcomes(graph *pipeline_go_sdk.ExecutionGraph) (string, error) {
 		return "", err
 	}
 	return string(b), nil
+}
+
+// triggerScopedPipeline runs an account or org pipeline. There is no v0 execute
+// API for those scopes, so it uses the v1 API. The v0 execution-detail API used
+// for polling resolves the scope from the execution, so it works for all scopes.
+func triggerScopedPipeline(ctx context.Context, d *schema.ResourceData, meta interface{}, orgId, pipelineId, moduleType string) diag.Diagnostics {
+	session := meta.(*internal.Session)
+	c, cctx := session.GetClientWithContext(ctx)
+
+	acc := optional.NewString(c.AccountId)
+	body := optional.EmptyInterface()
+	if v, ok := d.GetOk("input_set_yaml"); ok {
+		body = optional.NewInterface(nextgen.PipelineExecuteRequestBody{InputsYaml: v.(string)})
+	}
+	branch := optional.EmptyString()
+	if v, ok := d.GetOk("branch"); ok {
+		branch = optional.NewString(v.(string))
+	}
+	module := optional.NewString(moduleType)
+
+	var resp nextgen.PipelineExecuteResponseBody
+	var httpResp *http.Response
+	var err error
+	if orgId != "" {
+		resp, httpResp, err = c.OrgPipelineExecutionApi.ExecuteOrgPipeline(cctx, orgId, pipelineId,
+			&nextgen.OrgPipelineExecutionApiExecuteOrgPipelineOpts{Body: body, HarnessAccount: acc, Module: module, BranchName: branch})
+	} else {
+		resp, httpResp, err = c.AccountPipelineExecutionApi.ExecuteAccountPipeline(cctx, pipelineId,
+			&nextgen.AccountPipelineExecutionApiExecuteAccountPipelineOpts{Body: body, HarnessAccount: acc, Module: module, BranchName: branch})
+	}
+	if err != nil {
+		return helpers.HandleApiError(err, d, httpResp)
+	}
+	if resp.ExecutionDetails == nil || resp.ExecutionDetails.ExecutionId == "" {
+		return diag.Errorf("triggering pipeline %s did not return an execution", pipelineId)
+	}
+
+	d.SetId(resp.ExecutionDetails.ExecutionId)
+	d.Set("plan_execution_id", resp.ExecutionDetails.ExecutionId)
+	d.Set("status", resp.ExecutionDetails.Status)
+
+	if d.Get("wait_for_completion").(bool) {
+		pc, pctx := session.GetPlatformClientWithContext(ctx)
+		return waitAndPopulate(pctx, pc, d, orgId, "", d.Id(), d.Timeout(schema.TimeoutCreate))
+	}
+	return nil
 }

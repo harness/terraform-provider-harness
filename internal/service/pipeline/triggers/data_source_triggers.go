@@ -71,12 +71,15 @@ func DataSourceTriggers() *schema.Resource {
 			},
 		},
 	}
-	helpers.SetProjectLevelDataSourceSchema(resource.Schema)
+	helpers.SetMultiLevelDatasourceSchema(resource.Schema)
 
 	return resource
 }
 
 func dataTriggersRead(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
+	if !isProjectTrigger(d) {
+		return scopedTriggerRead(ctx, d, meta, d.Get("identifier").(string), false)
+	}
 	c, ctx := meta.(*internal.Session).GetPlatformClientWithContext(ctx)
 
 	id := d.Get("identifier").(string)

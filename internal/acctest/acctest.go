@@ -477,3 +477,22 @@ func TestAccResourceGitConnector_default(name string) string {
 		}
 `, name)
 }
+
+// ScopedResourceImportStateIdFunc builds an import ID that leaves out empty
+// scope parts: [<org_id>/[<project_id>/]][<parent>/]<id>. Pass parentField ""
+// for resources with no parent, or e.g. "pipeline_id" / "target_id".
+func ScopedResourceImportStateIdFunc(resourceName string, parentField string) resource.ImportStateIdFunc {
+	return func(s *terraform.State) (string, error) {
+		primary := s.RootModule().Resources[resourceName].Primary
+		parts := []string{}
+		for _, k := range []string{"org_id", "project_id", parentField} {
+			if k == "" {
+				continue
+			}
+			if v := primary.Attributes[k]; v != "" {
+				parts = append(parts, v)
+			}
+		}
+		return strings.Join(append(parts, primary.ID), "/"), nil
+	}
+}

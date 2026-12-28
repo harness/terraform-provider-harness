@@ -3,12 +3,12 @@
 page_title: "harness_platform_triggers Resource - terraform-provider-harness"
 subcategory: "Next Gen"
 description: |-
-  Resource for creating triggers in Harness.
+  Resource for creating triggers in Harness. Set org_id and project_id for a project trigger, only org_id for an org trigger, or neither for an account trigger.
 ---
 
 # harness_platform_triggers (Resource)
 
-Resource for creating triggers in Harness.
+Resource for creating triggers in Harness. Set `org_id` and `project_id` for a project trigger, only `org_id` for an org trigger, or neither for an account trigger.
 
 ## Example Usage
 
@@ -209,6 +209,33 @@ resource "harness_platform_triggers" "example_user" {
 }
 ```
 
+### Trigger for an org pipeline
+
+Leave out `org_id` too for a trigger of an account pipeline. Account and org triggers use the v1 trigger API.
+
+```terraform
+resource "harness_platform_triggers" "org_example" {
+  identifier = "identifier"
+  name       = "name"
+  org_id     = "orgIdentifier"
+  target_id  = "pipelineIdentifier"
+  yaml       = <<-EOT
+    trigger:
+      name: name
+      identifier: identifier
+      enabled: true
+      orgIdentifier: orgIdentifier
+      pipelineIdentifier: pipelineIdentifier
+      source:
+        type: Scheduled
+        spec:
+          type: Cron
+          spec:
+            expression: 0 2 * * *
+  EOT
+}
+```
+
 ## Executor Identity — Behavior and Limitations
 
 The `executor_info` block controls which principal (user or service account) Harness uses to execute the pipeline when this trigger fires. It is a security-sensitive field because the principal's RBAC permissions determine what the pipeline is allowed to do.
@@ -263,8 +290,6 @@ Setting `project_id` without `org_id` is rejected at plan time. Setting `org_id`
 
 - `identifier` (String) Unique identifier of the resource.
 - `name` (String) Name of the resource.
-- `org_id` (String) Unique identifier of the organization.
-- `project_id` (String) Unique identifier of the project.
 - `target_id` (String) Identifier of the target pipeline
 - `yaml` (String) trigger yaml. In YAML, to reference an entity at the organization scope, prefix 'org' to the expression: org.{identifier}. To reference an entity at the account scope, prefix 'account` to the expression: account.{identifier}. For eg, to reference a connector with identifier 'connectorId' at the organization scope in a stage mention it as connectorRef: org.connectorId.
 
@@ -274,6 +299,8 @@ Setting `project_id` without `org_id` is rejected at plan time. Setting `org_id`
 - `executor_info` (Block List, Max: 1) Executor identity for this trigger. When set, the v2 trigger API is used. Required when the account setting `enforce_executor_identity_for_triggers` is enabled. (see [below for nested schema](#nestedblock--executor_info))
 - `if_match` (String) if-Match
 - `ignore_error` (Boolean) ignore error default false
+- `org_id` (String) Unique identifier of the organization.
+- `project_id` (String) Unique identifier of the project.
 - `tags` (Set of String) Tags to associate with the resource.
 - `webhook_url` (String) webhook url
 
@@ -302,6 +329,12 @@ Import is supported using the following syntax:
 The [`terraform import` command](https://developer.hashicorp.com/terraform/cli/commands/import) can be used, for example:
 
 ```shell
-# Import trigger 
+# Import a trigger of an account pipeline
+terraform import harness_platform_triggers.example <target_id>/<triggers_id>
+
+# Import a trigger of an org pipeline
+terraform import harness_platform_triggers.example <org_id>/<target_id>/<triggers_id>
+
+# Import a trigger of a project pipeline
 terraform import harness_platform_triggers.example <org_id>/<project_id>/<target_id>/<triggers_id>
 ```

@@ -23,7 +23,7 @@ func ResourceInputSet() *schema.Resource {
 		UpdateContext: resourceInputSetCreateOrUpdate,
 		CreateContext: resourceInputSetCreateOrUpdate,
 		DeleteContext: resourceInputSetDelete,
-		Importer:      helpers.PipelineResourceImporter,
+		Importer:      helpers.PipelineChildResourceImporter,
 
 		Schema: map[string]*schema.Schema{
 			"pipeline_id": {
@@ -183,7 +183,10 @@ func ResourceInputSet() *schema.Resource {
 			},
 		},
 	}
-	helpers.SetProjectLevelResourceSchema(resource.Schema)
+	helpers.SetMultiLevelResourceSchema(resource.Schema)
+	// Moving an input set between scopes is a new input set.
+	resource.Schema["org_id"].ForceNew = true
+	resource.Schema["project_id"].ForceNew = true
 
 	return resource
 }
@@ -210,14 +213,13 @@ func resourceInputSetRead(ctx context.Context, d *schema.ResourceData, meta inte
 	var commit_message = helpers.BuildField(d, "git_details.0.commit_message")
 	var connector_ref = helpers.BuildField(d, "git_details.0.connector_ref")
 
-	resp, httpResp, err := c.InputSetsApi.GetInputSet(ctx, orgId, projectId, id, pipelineId, &nextgen.InputSetsApiGetInputSetOpts{
-		HarnessAccount:           optional.NewString(c.AccountId),
+	resp, httpResp, err := getInputSet(ctx, c, orgId, projectId, pipelineId, id, inputSetGetOpts{
 		BranchName:               branch_name,
 		ParentEntityConnectorRef: parent_entity_connector_ref,
 		ParentEntityRepoName:     parent_entity_repo_name,
 	})
 
-	if httpResp.StatusCode == 404 {
+	if httpResp != nil && httpResp.StatusCode == 404 {
 		d.SetId("")
 		d.MarkNewResource()
 		return nil
@@ -255,6 +257,9 @@ func resourceInputSetCreateOrUpdate(ctx context.Context, d *schema.ResourceData,
 
 	if id == "" {
 		if d.Get("import_from_git").(bool) {
+			if projectIdentifier == "" {
+				return diag.FromErr(errGitOpNotSupported("import_from_git"))
+			}
 			inputSet_id = d.Get("identifier").(string)
 
 			input_set_import_request_body := createImportFromGitRequest(d)
@@ -274,9 +279,7 @@ func resourceInputSetCreateOrUpdate(ctx context.Context, d *schema.ResourceData,
 			}
 
 			inputSet_id = inputSet.Identifier
-			resp, httpResp, err = c.InputSetsApi.CreateInputSet(ctx, inputSet, pipelineIdentifier, orgIdentifier, projectIdentifier, &nextgen.InputSetsApiCreateInputSetOpts{
-				HarnessAccount: optional.NewString(c.AccountId),
-			})
+			resp, httpResp, err = createInputSet(ctx, c, inputSet, orgIdentifier, projectIdentifier, pipelineIdentifier)
 		}
 	} else {
 		// Check if git details have changed using `d.HasChange` to compare the old and new values.
@@ -286,9 +289,12 @@ func resourceInputSetCreateOrUpdate(ctx context.Context, d *schema.ResourceData,
 
 		// If any of the Git-related fields have changed, we set the flag.
 		shouldUpdateGitDetails := connector_ref_changed || filepath_changed || reponame_changed
+		if shouldUpdateGitDetails && projectIdentifier == "" {
+			return diag.FromErr(errGitOpNotSupported("Changing git_details connector_ref, file_path or repo_name"))
+		}
 
 		inputSet := buildUpdateInputSet(d)
-		if inputSet.GitDetails != nil {
+		if inputSet.GitDetails != nil && projectIdentifier != "" {
 			base_branch = optional.NewString(inputSet.GitDetails.BaseBranch)
 			commit_message = optional.NewString(inputSet.GitDetails.CommitMessage)
 
@@ -306,11 +312,9 @@ func resourceInputSetCreateOrUpdate(ctx context.Context, d *schema.ResourceData,
 		store_type = helpers.BuildField(d, "git_details.0.store_type")
 		connector_ref = helpers.BuildField(d, "git_details.0.connector_ref")
 
-		resp, httpResp, err = c.InputSetsApi.UpdateInputSet(ctx, inputSet, pipelineIdentifier, orgIdentifier, projectIdentifier, id, &nextgen.InputSetsApiUpdateInputSetOpts{
-			HarnessAccount: optional.NewString(c.AccountId),
-		})
+		resp, httpResp, err = updateInputSet(ctx, c, inputSet, orgIdentifier, projectIdentifier, pipelineIdentifier, id)
 
-		if shouldUpdateGitDetails {
+		if err == nil && shouldUpdateGitDetails {
 			resourceInputSetEditGitDetials(ctx, d, meta)
 		}
 	}
@@ -418,9 +422,7 @@ func resourceInputSetDelete(ctx context.Context, d *schema.ResourceData, meta in
 	projectIdentifier := helpers.BuildField(d, "project_id").Value()
 	pipelineIdentifier := helpers.BuildField(d, "pipeline_id").Value()
 
-	httpResp, err := c.InputSetsApi.DeleteInputSet(ctx, orgIdentifier, projectIdentifier, d.Id(), pipelineIdentifier, &nextgen.InputSetsApiDeleteInputSetOpts{
-		HarnessAccount: optional.NewString(c.AccountId),
-	})
+	httpResp, err := deleteInputSet(ctx, c, orgIdentifier, projectIdentifier, pipelineIdentifier, d.Id())
 
 	if err != nil {
 		return helpers.HandleApiError(err, d, httpResp)

@@ -3,8 +3,6 @@ package input_set
 import (
 	"context"
 
-	"github.com/antihax/optional"
-	"github.com/harness/harness-openapi-go-client/nextgen"
 	"github.com/harness/terraform-provider-harness/helpers"
 	"github.com/harness/terraform-provider-harness/internal"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/diag"
@@ -99,7 +97,7 @@ func DataSourceInputSet() *schema.Resource {
 		},
 	}
 
-	helpers.SetProjectLevelDataSourceSchema(resource.Schema)
+	helpers.SetMultiLevelDatasourceSchema(resource.Schema)
 
 	return resource
 }
@@ -118,13 +116,12 @@ func dataSourceInputSetRead(ctx context.Context, d *schema.ResourceData, meta in
 	commit_message := helpers.BuildField(d, "git_details.0.commit_message")
 	connector_ref := helpers.BuildField(d, "git_details.0.connector_ref")
 
-	resp, httpResp, err := c.InputSetsApi.GetInputSet(ctx,
+	resp, httpResp, err := getInputSet(ctx, c,
 		d.Get("org_id").(string),
 		d.Get("project_id").(string),
+		pipelineId,
 		d.Get("identifier").(string),
-		d.Get("pipeline_id").(string),
-		&nextgen.InputSetsApiGetInputSetOpts{
-			HarnessAccount:           optional.NewString(c.AccountId),
+		inputSetGetOpts{
 			BranchName:               branch_name,
 			ParentEntityConnectorRef: parent_entity_connector_ref,
 			ParentEntityRepoName:     parent_entity_repo_name,

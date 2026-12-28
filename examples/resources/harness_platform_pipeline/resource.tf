@@ -124,3 +124,19 @@ resource "harness_platform_pipeline" "test" {
     pipeline_description = "Pipeline Description"
   }
 }
+
+### Org pipeline (leave out org_id too for an account pipeline). Needs V1 YAML.
+resource "harness_platform_pipeline" "org_example" {
+  identifier   = "identifier"
+  org_id       = "orgIdentifier"
+  name         = "name"
+  yaml_version = "1"
+  yaml         = <<-EOT
+    version: 1
+    pipeline:
+      stages:
+        - steps:
+            - run:
+                script: echo hello
+  EOT
+}

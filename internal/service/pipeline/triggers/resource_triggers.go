@@ -17,12 +17,12 @@ import (
 
 func ResourceTriggers() *schema.Resource {
 	resource := &schema.Resource{
-		Description:   "Resource for creating triggers in Harness.",
+		Description:   "Resource for creating triggers in Harness. Set `org_id` and `project_id` for a project trigger, only `org_id` for an org trigger, or neither for an account trigger.",
 		ReadContext:   resourceTriggersRead,
 		UpdateContext: resourceTriggersCreateOrUpdate,
 		CreateContext: resourceTriggersCreateOrUpdate,
 		DeleteContext: resourceTriggersDelete,
-		Importer:      helpers.TriggerResourceImporter,
+		Importer:      helpers.TriggerMultiLevelResourceImporter,
 		CustomizeDiff: validateExecutorInfoDiff,
 
 		Schema: map[string]*schema.Schema{
@@ -87,12 +87,18 @@ func ResourceTriggers() *schema.Resource {
 			},
 		},
 	}
-	helpers.SetProjectLevelResourceSchema(resource.Schema)
+	helpers.SetMultiLevelResourceSchema(resource.Schema)
+	// Moving a trigger between scopes is a new trigger.
+	resource.Schema["org_id"].ForceNew = true
+	resource.Schema["project_id"].ForceNew = true
 
 	return resource
 }
 
 func resourceTriggersRead(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
+	if !isProjectTrigger(d) {
+		return scopedTriggerRead(ctx, d, meta, d.Id(), true)
+	}
 	c, ctx := meta.(*internal.Session).GetPlatformClientWithContext(ctx)
 
 	id := d.Id()
@@ -123,6 +129,9 @@ func resourceTriggersRead(ctx context.Context, d *schema.ResourceData, meta inte
 }
 
 func resourceTriggersCreateOrUpdate(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
+	if !isProjectTrigger(d) {
+		return scopedTriggerCreateOrUpdate(ctx, d, meta)
+	}
 	c, ctx := meta.(*internal.Session).GetPlatformClientWithContext(ctx)
 
 	var err error
@@ -290,6 +299,9 @@ func buildExecutorInfo(d *schema.ResourceData, accountId string) *nextgen.Trigge
 }
 
 func resourceTriggersDelete(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
+	if !isProjectTrigger(d) {
+		return scopedTriggerDelete(ctx, d, meta)
+	}
 	c, ctx := meta.(*internal.Session).GetPlatformClientWithContext(ctx)
 
 	_, httpResp, err := c.TriggersApi.DeleteTrigger(ctx, c.AccountId, d.Get("org_id").(string), d.Get("project_id").(string), d.Get("target_id").(string), d.Id(), &nextgen.TriggersApiDeleteTriggerOpts{
