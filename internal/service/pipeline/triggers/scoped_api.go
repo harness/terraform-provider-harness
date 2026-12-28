@@ -97,6 +97,10 @@ func scopedTriggerCreateOrUpdate(ctx context.Context, d *schema.ResourceData, me
 	if err != nil {
 		return helpers.HandleApiError(err, d, httpResp)
 	}
+	// Record the ID before waiting, so a cancelled context after a successful
+	// create still leaves the trigger in state instead of orphaning it.
+	d.SetId(identifier)
+
 	if id == "" {
 		// Same pause as the project path, to avoid duplicate webhook creation.
 		select {
@@ -106,7 +110,6 @@ func scopedTriggerCreateOrUpdate(ctx context.Context, d *schema.ResourceData, me
 		}
 	}
 
-	d.SetId(identifier)
 	return scopedTriggerRead(ctx, d, meta, identifier, false)
 }
 
