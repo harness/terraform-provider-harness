@@ -30,7 +30,7 @@ func testAccScopedPipelineChildren(t *testing.T, orgScope bool) {
 	inputSetName := "harness_platform_input_set.test"
 	triggerName := "harness_platform_triggers.test"
 
-	orgCheck := resource.TestCheckNoResourceAttr(pipelineName, "org_id")
+	orgCheck := resource.TestCheckResourceAttr(pipelineName, "org_id", "")
 	if orgScope {
 		orgCheck = resource.TestCheckResourceAttr(pipelineName, "org_id", id)
 	}
