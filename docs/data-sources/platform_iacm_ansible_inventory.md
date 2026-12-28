@@ -38,6 +38,7 @@ data "harness_platform_iacm_ansible_inventory" "example" {
 - `description` (String) Description of the resource.
 - `dynamic_groups` (Set of Object) Dynamic groups used when type is dynamic. (see [below for nested schema](#nestedatt--dynamic_groups))
 - `groups` (Set of Object) Manual groups used when type is manual. (see [below for nested schema](#nestedatt--groups))
+- `hosts` (Set of Object) Hosts with host-level variables, used when type is manual. Group membership is set in groups.hosts; a host listed only here belongs to no group. (see [below for nested schema](#nestedatt--hosts))
 - `id` (String) The ID of this resource.
 - `plugin_options` (List of Object) Plugin options used when type is plugin. (see [below for nested schema](#nestedatt--plugin_options))
 - `tags` (Set of String) Tags to associate with the resource.
@@ -112,6 +113,26 @@ Read-Only:
 
 <a id="nestedobjatt--groups--vars"></a>
 ### Nested Schema for `groups.vars`
+
+Read-Only:
+
+- `file_name` (String)
+- `key` (String)
+- `value` (String)
+- `value_type` (String)
+
+
+
+<a id="nestedatt--hosts"></a>
+### Nested Schema for `hosts`
+
+Read-Only:
+
+- `address` (String)
+- `vars` (Set of Object) (see [below for nested schema](#nestedobjatt--hosts--vars))
+
+<a id="nestedobjatt--hosts--vars"></a>
+### Nested Schema for `hosts.vars`
 
 Read-Only:
 

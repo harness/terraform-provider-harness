@@ -40,6 +40,20 @@ func TestAccResourceAnsibleInventory(t *testing.T) {
 				),
 			},
 			{
+				Config: testAccResourceAnsibleInventoryManualHostVars(id, updatedName),
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr(resourceName, "hosts.#", "2"),
+					resource.TestCheckTypeSetElemNestedAttrs(resourceName, "hosts.*", map[string]string{
+						"address": "web-1.example.com",
+						"vars.#":  "1",
+					}),
+					resource.TestCheckTypeSetElemNestedAttrs(resourceName, "hosts.*", map[string]string{
+						"address": "bastion.example.com",
+						"vars.#":  "0",
+					}),
+				),
+			},
+			{
 				ResourceName:      resourceName,
 				ImportState:       true,
 				ImportStateIdFunc: acctest.ProjectResourceImportStateIdFunc(resourceName),
@@ -106,6 +120,59 @@ func testAccResourceAnsibleInventoryManual(id, name string) string {
 					value      = "ubuntu"
 					value_type = "string"
 				}
+			}
+
+			vars {
+				key        = "ansible_port"
+				value      = "22"
+				value_type = "string"
+			}
+		}
+	`, id, name)
+}
+
+func testAccResourceAnsibleInventoryManualHostVars(id, name string) string {
+	return fmt.Sprintf(`
+		resource "harness_platform_organization" "test" {
+			identifier = "%[1]s"
+			name       = "%[2]s"
+		}
+
+		resource "harness_platform_project" "test" {
+			identifier = "%[1]s"
+			name       = "%[2]s"
+			org_id     = harness_platform_organization.test.id
+		}
+
+		resource "harness_platform_iacm_ansible_inventory" "test" {
+			identifier = "%[1]s"
+			name       = "%[2]s"
+			org_id     = harness_platform_organization.test.id
+			project_id = harness_platform_project.test.id
+			type       = "manual"
+
+			groups {
+				identifier = "web"
+				name       = "web"
+				hosts      = ["web-1.example.com", "web-2.example.com"]
+				vars {
+					key        = "ansible_user"
+					value      = "ubuntu"
+					value_type = "string"
+				}
+			}
+
+			hosts {
+				address = "web-1.example.com"
+				vars {
+					key        = "ansible_port"
+					value      = "2222"
+					value_type = "string"
+				}
+			}
+
+			hosts {
+				address = "bastion.example.com"
 			}
 
 			vars {

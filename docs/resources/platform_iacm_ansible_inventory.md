@@ -32,6 +32,21 @@ resource "harness_platform_iacm_ansible_inventory" "manual" {
     }
   }
 
+  # Host-level variables. Group membership stays in groups.hosts.
+  hosts {
+    address = "web-1.example.com"
+    vars {
+      key        = "ansible_port"
+      value      = "2222"
+      value_type = "string"
+    }
+  }
+
+  # A host listed only here belongs to no group.
+  hosts {
+    address = "bastion.example.com"
+  }
+
   vars {
     key        = "ansible_port"
     value      = "22"
@@ -56,6 +71,7 @@ resource "harness_platform_iacm_ansible_inventory" "manual" {
 - `description` (String) Description of the resource.
 - `dynamic_groups` (Block Set) Dynamic groups used when type is dynamic. (see [below for nested schema](#nestedblock--dynamic_groups))
 - `groups` (Block Set) Manual groups used when type is manual. (see [below for nested schema](#nestedblock--groups))
+- `hosts` (Block Set) Hosts with host-level variables, used when type is manual. Group membership is set in groups.hosts; a host listed only here belongs to no group. (see [below for nested schema](#nestedblock--hosts))
 - `plugin_options` (Block List, Max: 1) Plugin options used when type is plugin. (see [below for nested schema](#nestedblock--plugin_options))
 - `tags` (Set of String) Tags to associate with the resource.
 - `vars` (Block Set) Variables configured on the inventory. (see [below for nested schema](#nestedblock--vars))
@@ -144,6 +160,32 @@ Optional:
 
 <a id="nestedblock--groups--vars"></a>
 ### Nested Schema for `groups.vars`
+
+Required:
+
+- `key` (String) Key is the identifier for the variable.
+- `value` (String) Value of the variable. For secret value types this must be a Harness secret reference.
+- `value_type` (String) Value type. One of: string, secret.
+
+Optional:
+
+- `file_name` (String) Filename to store the value in (used for file-backed variables).
+
+
+
+<a id="nestedblock--hosts"></a>
+### Nested Schema for `hosts`
+
+Required:
+
+- `address` (String) Address of the host.
+
+Optional:
+
+- `vars` (Block Set) Variables for the host. (see [below for nested schema](#nestedblock--hosts--vars))
+
+<a id="nestedblock--hosts--vars"></a>
+### Nested Schema for `hosts.vars`
 
 Required:
 

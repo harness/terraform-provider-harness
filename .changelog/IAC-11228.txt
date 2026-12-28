@@ -1,0 +1,11 @@
+```release-note:enhancement
+resource/harness_platform_iacm_ansible_inventory: Added a `hosts` block for host-level variables on manual inventories, including hosts that belong to no group. Host variables set outside Terraform are now detected as drift, and hosts no longer declared in `groups` or `hosts` are removed.
+```
+
+```release-note:bug
+resource/harness_platform_iacm_ansible_inventory: Fixed removing a host from one group deleting the host, and its variables, from every other group it belonged to.
+```
+
+```release-note:enhancement
+data-source/harness_platform_iacm_ansible_inventory: Added the `hosts` attribute with host-level variables.
+```

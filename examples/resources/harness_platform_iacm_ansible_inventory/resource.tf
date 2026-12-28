@@ -17,6 +17,21 @@ resource "harness_platform_iacm_ansible_inventory" "manual" {
     }
   }
 
+  # Host-level variables. Group membership stays in groups.hosts.
+  hosts {
+    address = "web-1.example.com"
+    vars {
+      key        = "ansible_port"
+      value      = "2222"
+      value_type = "string"
+    }
+  }
+
+  # A host listed only here belongs to no group.
+  hosts {
+    address = "bastion.example.com"
+  }
+
   vars {
     key        = "ansible_port"
     value      = "22"

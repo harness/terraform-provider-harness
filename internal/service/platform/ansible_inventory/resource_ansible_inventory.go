@@ -91,6 +91,29 @@ func inventorySchema(dataSource bool) map[string]*schema.Schema {
 				},
 			},
 		},
+		"hosts": {
+			Description: "Hosts with host-level variables, used when type is manual. Group membership is set in groups.hosts; a host listed only here belongs to no group.",
+			Type:        schema.TypeSet,
+			Optional:    !dataSource,
+			Computed:    dataSource,
+			Elem: &schema.Resource{
+				Schema: map[string]*schema.Schema{
+					"address": {
+						Description: "Address of the host.",
+						Type:        schema.TypeString,
+						Required:    !dataSource,
+						Computed:    dataSource,
+					},
+					"vars": {
+						Description: "Variables for the host.",
+						Type:        schema.TypeSet,
+						Optional:    !dataSource,
+						Computed:    dataSource,
+						Elem:        ansibleVariableSchema(dataSource),
+					},
+				},
+			},
+		},
 		"dynamic_groups": {
 			Description: "Dynamic groups used when type is dynamic.",
 			Type:        schema.TypeSet,
@@ -349,6 +372,14 @@ func resourceAnsibleInventoryCreate(ctx context.Context, d *schema.ResourceData,
 
 	body := buildCreateInventory(d)
 
+	// The create request carries group membership but not host vars or hosts in
+	// no group, so those are applied on top of what it created.
+	groups := setAsList(d.Get("groups"))
+	desiredHosts, err := hostSpecs(groups, setAsList(d.Get("hosts")))
+	if err != nil {
+		return diag.FromErr(err)
+	}
+
 	_, httpResp, err := c.AnsibleApi.AnsibleCreateInventory(
 		ctx,
 		body,
@@ -361,6 +392,23 @@ func resourceAnsibleInventoryCreate(ctx context.Context, d *schema.ResourceData,
 	}
 
 	d.SetId(body.Identifier)
+
+	if body.Type_ == inventoryTypeManual {
+		createdHosts, err := hostSpecs(groups, nil)
+		if err != nil {
+			return diag.FromErr(err)
+		}
+		scope := inventoryScope{
+			account: c.AccountId,
+			org:     d.Get("org_id").(string),
+			project: d.Get("project_id").(string),
+			invID:   body.Identifier,
+		}
+		if diags := reconcileHosts(ctx, c, scope, createdHosts, desiredHosts); diags != nil {
+			return diags
+		}
+	}
+
 	return resourceAnsibleInventoryRead(ctx, d, meta)
 }
 
@@ -559,6 +607,7 @@ func readInventory(d *schema.ResourceData, resp *nextgen.ShowInventoryResponse) 
 			return diag.Errorf("failed to decode manual inventory data: %s", err.Error())
 		}
 		d.Set("groups", flattenManualGroups(inv.Groups))
+		d.Set("hosts", flattenHosts(inv))
 		d.Set("vars", flattenVariableMap(inv.Vars))
 	case inventoryTypeDynamic:
 		var inv nextgen.DynamicInventory

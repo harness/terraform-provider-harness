@@ -23,25 +23,8 @@ func reconcileManualInventory(ctx context.Context, c *nextgen.APIClient, d *sche
 	oldMap := manualGroupsByID(oldG)
 	newMap := manualGroupsByID(newG)
 
-	// Phase A: delete removed hosts (hosts of groups still present only — groups being removed
-	// are deleted as a whole in Phase B and the server cascades their hosts).
-	for gid, og := range oldMap {
-		ng, stillExists := newMap[gid]
-		if !stillExists {
-			continue
-		}
-		for _, host := range og.hosts {
-			if !containsString(ng.hosts, host) {
-				if httpResp, err := c.AnsibleApi.AnsibleDeleteInventoryHost(
-					ctx, s.org, s.project, s.invID, host, s.account,
-				); err != nil {
-					return parseError(fmt.Errorf("delete host %s/%s: %w", gid, host, err), httpResp)
-				}
-			}
-		}
-	}
-
-	// Phase B: delete removed groups.
+	// Phase A: delete removed groups. The server keeps their hosts; Phase D
+	// regroups or deletes them.
 	for gid := range oldMap {
 		if _, ok := newMap[gid]; !ok {
 			if httpResp, err := c.AnsibleApi.AnsibleDeleteInventoryGroup(
@@ -52,7 +35,7 @@ func reconcileManualInventory(ctx context.Context, c *nextgen.APIClient, d *sche
 		}
 	}
 
-	// Phase C: create new groups (no hosts yet — hosts added in phase D).
+	// Phase B: create new groups (no hosts yet — hosts added in Phase D).
 	for gid, ng := range newMap {
 		if _, existed := oldMap[gid]; existed {
 			continue
@@ -69,26 +52,8 @@ func reconcileManualInventory(ctx context.Context, c *nextgen.APIClient, d *sche
 		}
 	}
 
-	// Phase D: add new hosts to both newly-created and pre-existing groups.
-	for gid, ng := range newMap {
-		og, existed := oldMap[gid]
-		for _, host := range ng.hosts {
-			if existed && containsString(og.hosts, host) {
-				continue
-			}
-			body := nextgen.CreateInventoryHostRequest{
-				HostAddress: host,
-				Groups:      []string{gid},
-			}
-			if httpResp, err := c.AnsibleApi.AnsibleCreateInventoryHost(
-				ctx, body, s.account, s.org, s.project, s.invID,
-			); err != nil {
-				return parseError(fmt.Errorf("create host %s/%s: %w", gid, host, err), httpResp)
-			}
-		}
-	}
-
-	// Phase E: update groups whose vars/hosts changed.
+	// Phase C: update groups whose name/vars changed. Hosts are left to Phase D:
+	// the group endpoint ignores an empty host list, so it cannot empty a group.
 	for gid, ng := range newMap {
 		og, existed := oldMap[gid]
 		if !existed {
@@ -98,9 +63,8 @@ func reconcileManualInventory(ctx context.Context, c *nextgen.APIClient, d *sche
 			continue
 		}
 		body := nextgen.UpdateInventoryGroupRequest{
-			Name:  ng.name,
-			Vars:  ng.vars,
-			Hosts: ng.hosts,
+			Name: ng.name,
+			Vars: ng.vars,
 		}
 		if httpResp, err := c.AnsibleApi.AnsibleUpdateInventoryGroup(
 			ctx, body, s.account, s.org, s.project, s.invID, gid,
@@ -109,7 +73,23 @@ func reconcileManualInventory(ctx context.Context, c *nextgen.APIClient, d *sche
 		}
 	}
 
-	// Phase F: inventory-level vars (single idempotent PUT).
+	// Phase D: hosts - group membership and host-level vars, per host.
+	if d.HasChanges("groups", "hosts") {
+		oldH, newH := changedGroupSets(d, "hosts")
+		oldHosts, err := hostSpecs(oldG, oldH)
+		if err != nil {
+			return diag.FromErr(err)
+		}
+		newHosts, err := hostSpecs(newG, newH)
+		if err != nil {
+			return diag.FromErr(err)
+		}
+		if diags := reconcileHosts(ctx, c, s, oldHosts, newHosts); diags != nil {
+			return diags
+		}
+	}
+
+	// Phase E: inventory-level vars (single idempotent PUT).
 	if d.HasChange("vars") {
 		if diags := updateInventoryVars(ctx, c, d, s); diags != nil {
 			return diags
@@ -349,11 +329,10 @@ func dynamicGroupsByID(list []interface{}) map[string]dynamicGroupSnapshot {
 	return out
 }
 
+// manualGroupEqual compares what the group endpoint writes; hosts are reconciled
+// separately, per host.
 func manualGroupEqual(a, b manualGroup) bool {
 	if a.name != b.name {
-		return false
-	}
-	if !stringSliceSetEqual(a.hosts, b.hosts) {
 		return false
 	}
 	return variablesEqual(a.vars, b.vars)
@@ -409,15 +388,6 @@ func stringSliceSetEqual(a, b []string) bool {
 		seen[v]--
 	}
 	return true
-}
-
-func containsString(haystack []string, needle string) bool {
-	for _, v := range haystack {
-		if v == needle {
-			return true
-		}
-	}
-	return false
 }
 
 func toInventoryVarCreate(vars []nextgen.AnsibleVariable) []nextgen.HarnessIacmInventoryVarCreate {
