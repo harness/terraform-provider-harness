@@ -88,20 +88,20 @@ func dataSourcePipelineListRead(ctx context.Context, d *schema.ResourceData, met
 		return nil
 	}
 
-	d.SetId(pipelineListID(org_id, project_id))
+	d.SetId(pipelineListID(c.AccountId, org_id, project_id))
 	d.Set("pipelines", pipelines)
 
 	return nil
 }
 
 // pipelineListID keeps the old ID (the project) for project lists.
-func pipelineListID(org, project string) string {
+func pipelineListID(accountID, org, project string) string {
 	switch {
 	case project != "":
 		return project
 	case org != "":
-		return org
+		return "org/" + org
 	default:
-		return "account"
+		return "account/" + accountID
 	}
 }

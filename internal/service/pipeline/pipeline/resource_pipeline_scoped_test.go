@@ -2,6 +2,7 @@ package pipeline_test
 
 import (
 	"fmt"
+	"net/http"
 	"testing"
 
 	"github.com/antihax/optional"
@@ -38,7 +39,7 @@ func testAccScopedPipelineChildren(t *testing.T, orgScope bool) {
 	resource.UnitTest(t, resource.TestCase{
 		PreCheck:          func() { acctest.TestAccPreCheck(t) },
 		ProviderFactories: acctest.ProviderFactories,
-		CheckDestroy:      testAccScopedPipelineDestroy(pipelineName),
+		CheckDestroy:      testAccScopedPipelineDestroy(pipelineName, inputSetName, triggerName),
 		Steps: []resource.TestStep{
 			{
 				Config: testAccScopedPipelineConfig(id, id, orgScope),
@@ -88,22 +89,66 @@ func testAccScopedPipelineChildren(t *testing.T, orgScope bool) {
 	})
 }
 
-func testAccScopedPipelineDestroy(resourceName string) resource.TestCheckFunc {
+func testAccScopedPipelineDestroy(pipelineName, inputSetName, triggerName string) resource.TestCheckFunc {
 	return func(state *terraform.State) error {
-		r := acctest.TestAccGetResource(resourceName, state)
+		pipeline := acctest.TestAccGetResource(pipelineName, state)
+		inputSet := acctest.TestAccGetResource(inputSetName, state)
+		trigger := acctest.TestAccGetResource(triggerName, state)
 		c, ctx := acctest.TestAccGetClientWithContext()
-		org := r.Primary.Attributes["org_id"]
+		org := pipeline.Primary.Attributes["org_id"]
 		acc := optional.NewString(c.AccountId)
+		var httpResp *http.Response
 		var err error
+
 		if org != "" {
-			_, _, err = c.OrgPipelinesApi.GetPipelineOrg(ctx, org, r.Primary.ID, &nextgen.OrgPipelinesApiGetPipelineOrgOpts{HarnessAccount: acc})
+			_, httpResp, err = c.OrgPipelinesApi.GetPipelineOrg(ctx, org, pipeline.Primary.ID, &nextgen.OrgPipelinesApiGetPipelineOrgOpts{HarnessAccount: acc})
 		} else {
-			_, _, err = c.AccountPipelinesApi.GetPipelineAcc(ctx, r.Primary.ID, &nextgen.AccountPipelinesApiGetPipelineAccOpts{HarnessAccount: acc})
+			_, httpResp, err = c.AccountPipelinesApi.GetPipelineAcc(ctx, pipeline.Primary.ID, &nextgen.AccountPipelinesApiGetPipelineAccOpts{HarnessAccount: acc})
 		}
-		if err == nil {
-			return fmt.Errorf("found pipeline %s", r.Primary.ID)
+		if err := checkScopedDestroy("pipeline", pipeline.Primary.ID, httpResp, err); err != nil {
+			return err
 		}
+
+		if org != "" {
+			_, httpResp, err = c.OrgInputSetsApi.GetInputSetOrg(ctx, org, inputSet.Primary.ID, pipeline.Primary.ID, &nextgen.OrgInputSetsApiGetInputSetOrgOpts{HarnessAccount: acc})
+		} else {
+			_, httpResp, err = c.AccountInputSetsApi.GetInputSetAccount(ctx, inputSet.Primary.ID, pipeline.Primary.ID, &nextgen.AccountInputSetsApiGetInputSetAccountOpts{HarnessAccount: acc})
+		}
+		if err := checkScopedDestroy("input set", inputSet.Primary.ID, httpResp, err); err != nil {
+			return err
+		}
+
+		if org != "" {
+			_, httpResp, err = c.OrgTriggersApi.GetTriggerOrg(ctx, org, pipeline.Primary.ID, trigger.Primary.ID, &nextgen.OrgTriggersApiGetTriggerOrgOpts{HarnessAccount: acc})
+		} else {
+			_, httpResp, err = c.AccountTriggersApi.GetTriggerAccount(ctx, pipeline.Primary.ID, trigger.Primary.ID, &nextgen.AccountTriggersApiGetTriggerAccountOpts{HarnessAccount: acc})
+		}
+		return checkScopedDestroy("trigger", trigger.Primary.ID, httpResp, err)
+	}
+}
+
+func checkScopedDestroy(kind, id string, httpResp *http.Response, err error) error {
+	if err == nil {
+		return fmt.Errorf("found %s %s", kind, id)
+	}
+	if httpResp != nil && httpResp.StatusCode == http.StatusNotFound {
 		return nil
+	}
+	return fmt.Errorf("checking %s %s deletion: %w", kind, id, err)
+}
+
+func TestCheckScopedDestroy(t *testing.T) {
+	if err := checkScopedDestroy("pipeline", "id", nil, nil); err == nil {
+		t.Fatal("expected an existing resource to fail the destroy check")
+	}
+	if err := checkScopedDestroy("pipeline", "id", &http.Response{StatusCode: http.StatusNotFound}, fmt.Errorf("not found")); err != nil {
+		t.Fatalf("expected 404 to confirm deletion: %v", err)
+	}
+	if err := checkScopedDestroy("pipeline", "id", &http.Response{StatusCode: http.StatusInternalServerError}, fmt.Errorf("server error")); err == nil {
+		t.Fatal("expected a non-404 error to fail the destroy check")
+	}
+	if err := checkScopedDestroy("pipeline", "id", nil, fmt.Errorf("network error")); err == nil {
+		t.Fatal("expected a missing HTTP response to fail the destroy check")
 	}
 }
 

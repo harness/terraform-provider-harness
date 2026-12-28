@@ -282,19 +282,35 @@ func newPipelineChildImporter(parentField string) *schema.ResourceImporter {
 					return nil, fmt.Errorf("invalid identifier: %s", d.Id())
 				}
 			}
+			set := func(field, value string) error {
+				if err := d.Set(field, value); err != nil {
+					return fmt.Errorf("setting %s during import: %w", field, err)
+				}
+				return nil
+			}
 			switch len(parts) {
 			case 2:
 			case 3:
-				d.Set("org_id", parts[0])
+				if err := set("org_id", parts[0]); err != nil {
+					return nil, err
+				}
 			case 4:
-				d.Set("org_id", parts[0])
-				d.Set("project_id", parts[1])
+				if err := set("org_id", parts[0]); err != nil {
+					return nil, err
+				}
+				if err := set("project_id", parts[1]); err != nil {
+					return nil, err
+				}
 			default:
 				return nil, fmt.Errorf("invalid identifier: %s; expected <pipeline_id>/<identifier>, <org_id>/<pipeline_id>/<identifier> or <org_id>/<project_id>/<pipeline_id>/<identifier>", d.Id())
 			}
 			n := len(parts)
-			d.Set(parentField, parts[n-2])
-			d.Set("identifier", parts[n-1])
+			if err := set(parentField, parts[n-2]); err != nil {
+				return nil, err
+			}
+			if err := set("identifier", parts[n-1]); err != nil {
+				return nil, err
+			}
 			d.SetId(parts[n-1])
 			return []*schema.ResourceData{d}, nil
 		},

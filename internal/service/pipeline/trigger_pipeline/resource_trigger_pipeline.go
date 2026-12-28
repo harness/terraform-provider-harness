@@ -113,8 +113,6 @@ func ResourceTriggerPipeline() *schema.Resource {
 }
 
 func resourceTriggerPipelineCreate(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
-	c, ctx := meta.(*internal.Session).GetPlatformClientWithContext(ctx)
-
 	orgId := d.Get("org_id").(string)
 	projectId := d.Get("project_id").(string)
 	pipelineId := d.Get("pipeline_id").(string)
@@ -124,6 +122,7 @@ func resourceTriggerPipelineCreate(ctx context.Context, d *schema.ResourceData, 
 		return triggerScopedPipeline(ctx, d, meta, orgId, pipelineId, moduleType)
 	}
 
+	c, ctx := meta.(*internal.Session).GetPlatformClientWithContext(ctx)
 	opts := &pipeline_go_sdk.ExecuteApiPostPipelineExecuteWithInputSetYamlOpts{}
 	if v, ok := d.GetOk("input_set_yaml"); ok {
 		opts.Body = optional.NewInterface(v.(string))
@@ -140,16 +139,18 @@ func resourceTriggerPipelineCreate(ctx context.Context, d *schema.ResourceData, 
 		return diag.Errorf("triggering pipeline %s did not return a plan execution", pipelineId)
 	}
 
-	d.SetId(resp.Data.PlanExecution.Uuid)
-	d.Set("plan_execution_id", resp.Data.PlanExecution.Uuid)
-	d.Set("status", resp.Data.PlanExecution.Status)
+	return completeTriggerPipelineCreate(ctx, d, meta, orgId, projectId, resp.Data.PlanExecution.Uuid, resp.Data.PlanExecution.Status)
+}
+
+func completeTriggerPipelineCreate(ctx context.Context, d *schema.ResourceData, meta interface{}, orgId, projectId, executionID, status string) diag.Diagnostics {
+	d.SetId(executionID)
+	d.Set("plan_execution_id", executionID)
+	d.Set("status", status)
 
 	if d.Get("wait_for_completion").(bool) {
-		if diags := waitAndPopulate(ctx, c, d, orgId, projectId, d.Id(), d.Timeout(schema.TimeoutCreate)); diags != nil {
-			return diags
-		}
+		c, ctx := meta.(*internal.Session).GetPlatformClientWithContext(ctx)
+		return waitAndPopulate(ctx, c, d, orgId, projectId, executionID, d.Timeout(schema.TimeoutCreate))
 	}
-
 	return nil
 }
 
@@ -305,13 +306,5 @@ func triggerScopedPipeline(ctx context.Context, d *schema.ResourceData, meta int
 		return diag.Errorf("triggering pipeline %s did not return an execution", pipelineId)
 	}
 
-	d.SetId(resp.ExecutionDetails.ExecutionId)
-	d.Set("plan_execution_id", resp.ExecutionDetails.ExecutionId)
-	d.Set("status", resp.ExecutionDetails.Status)
-
-	if d.Get("wait_for_completion").(bool) {
-		pc, pctx := session.GetPlatformClientWithContext(ctx)
-		return waitAndPopulate(pctx, pc, d, orgId, "", d.Id(), d.Timeout(schema.TimeoutCreate))
-	}
-	return nil
+	return completeTriggerPipelineCreate(ctx, d, meta, orgId, "", resp.ExecutionDetails.ExecutionId, resp.ExecutionDetails.Status)
 }

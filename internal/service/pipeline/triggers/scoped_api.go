@@ -81,8 +81,6 @@ func scopedTriggerCreateOrUpdate(ctx context.Context, d *schema.ResourceData, me
 			_, httpResp, err = c.AccountTriggersApi.CreateTriggerAccount(ctx, body, pipeline,
 				&nextgen.AccountTriggersApiCreateTriggerAccountOpts{HarnessAccount: acc, IgnoreError: ignoreError})
 		}
-		// Same pause as the project path, to avoid duplicate webhook creation.
-		time.Sleep(5 * time.Second)
 	} else {
 		body := nextgen.TriggerUpdateRequestBody{
 			Identifier: identifier, Name: name, Description: description,
@@ -98,6 +96,14 @@ func scopedTriggerCreateOrUpdate(ctx context.Context, d *schema.ResourceData, me
 	}
 	if err != nil {
 		return helpers.HandleApiError(err, d, httpResp)
+	}
+	if id == "" {
+		// Same pause as the project path, to avoid duplicate webhook creation.
+		select {
+		case <-ctx.Done():
+			return diag.FromErr(ctx.Err())
+		case <-time.After(5 * time.Second):
+		}
 	}
 
 	d.SetId(identifier)

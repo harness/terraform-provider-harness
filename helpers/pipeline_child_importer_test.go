@@ -44,6 +44,34 @@ func TestPipelineChildImporter(t *testing.T) {
 	}
 }
 
+func TestPipelineChildImporterReturnsSetErrors(t *testing.T) {
+	resource := &schema.Resource{Schema: map[string]*schema.Schema{
+		"identifier":  {Type: schema.TypeString, Optional: true},
+		"pipeline_id": {Type: schema.TypeString, Optional: true},
+	}}
+	d := resource.TestResourceData()
+	d.SetId("o1/p1/is1")
+	_, err := PipelineChildResourceImporter.State(d, nil)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "setting org_id during import")
+}
+
+func TestMultiLevelSchemasRequireOrgWithProject(t *testing.T) {
+	setters := map[string]func(map[string]*schema.Schema){
+		"resource":                   SetMultiLevelResourceSchema,
+		"data_source":                SetMultiLevelDatasourceSchema,
+		"data_source_required_id":    SetMultiLevelDatasourceSchemaIdentifierRequired,
+		"data_source_without_common": SetMultiLevelDatasourceSchemaWithoutCommonFields,
+	}
+	for name, setter := range setters {
+		t.Run(name, func(t *testing.T) {
+			s := map[string]*schema.Schema{}
+			setter(s)
+			require.Equal(t, []string{"org_id"}, s["project_id"].RequiredWith)
+		})
+	}
+}
+
 func TestPipelineChildImporterRejectsBadIds(t *testing.T) {
 	for _, id := range []string{"is1", "a/b/c/d/e", "o1//is1", "/is1"} {
 		d := pipelineChildTestResource("pipeline_id").TestResourceData()
