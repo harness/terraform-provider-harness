@@ -78,3 +78,17 @@ resource "harness_platform_input_set" "test" {
     input_set_description = ""
   }
 }
+
+### Input set for an org pipeline (leave out org_id too for an account pipeline)
+resource "harness_platform_input_set" "org_example" {
+  identifier  = "identifier"
+  name        = "name"
+  org_id      = "orgIdentifier"
+  pipeline_id = "pipelineIdentifier"
+  yaml        = <<-EOT
+    version: 1
+    name: name
+    inputs:
+      greeting: hi
+  EOT
+}

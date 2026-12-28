@@ -1,0 +1,19 @@
+```release-note:enhancement
+resource/harness_platform_pipeline: Support account and org pipelines. Leave out `project_id` for an org pipeline, and both `org_id` and `project_id` for an account pipeline. These need V1 YAML.
+```
+
+```release-note:enhancement
+data-source/harness_platform_pipeline, data-source/harness_platform_pipeline_list: Support account and org pipelines.
+```
+
+```release-note:enhancement
+resource/harness_platform_input_set, data-source/harness_platform_input_set: Support input sets of account and org pipelines. `import_from_git` and git detail changes are project-only.
+```
+
+```release-note:enhancement
+resource/harness_platform_triggers, data-source/harness_platform_triggers: Support triggers of account and org pipelines.
+```
+
+```release-note:enhancement
+resource/harness_platform_trigger_pipeline: Support running account and org pipelines.
+```

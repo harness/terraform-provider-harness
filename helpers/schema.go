@@ -263,6 +263,44 @@ var TriggerResourceImporter = &schema.ResourceImporter{
 	},
 }
 
+// PipelineChildResourceImporter imports an input set at any scope:
+//   - Account: <pipeline_id>/<identifier>
+//   - Org: <org_id>/<pipeline_id>/<identifier>
+//   - Project: <org_id>/<project_id>/<pipeline_id>/<identifier>
+var PipelineChildResourceImporter = newPipelineChildImporter("pipeline_id")
+
+// TriggerMultiLevelResourceImporter imports a trigger at any scope, using the
+// same formats as PipelineChildResourceImporter with target_id as the pipeline.
+var TriggerMultiLevelResourceImporter = newPipelineChildImporter("target_id")
+
+func newPipelineChildImporter(parentField string) *schema.ResourceImporter {
+	return &schema.ResourceImporter{
+		State: func(d *schema.ResourceData, meta interface{}) ([]*schema.ResourceData, error) {
+			parts := strings.Split(d.Id(), "/")
+			for _, p := range parts {
+				if p == "" {
+					return nil, fmt.Errorf("invalid identifier: %s", d.Id())
+				}
+			}
+			switch len(parts) {
+			case 2:
+			case 3:
+				d.Set("org_id", parts[0])
+			case 4:
+				d.Set("org_id", parts[0])
+				d.Set("project_id", parts[1])
+			default:
+				return nil, fmt.Errorf("invalid identifier: %s; expected <pipeline_id>/<identifier>, <org_id>/<pipeline_id>/<identifier> or <org_id>/<project_id>/<pipeline_id>/<identifier>", d.Id())
+			}
+			n := len(parts)
+			d.Set(parentField, parts[n-2])
+			d.Set("identifier", parts[n-1])
+			d.SetId(parts[n-1])
+			return []*schema.ResourceData{d}, nil
+		},
+	}
+}
+
 var EnvRelatedResourceImporter = &schema.ResourceImporter{
 	State: func(d *schema.ResourceData, meta interface{}) ([]*schema.ResourceData, error) {
 		parts := strings.Split(d.Id(), "/")

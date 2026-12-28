@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"strings"
 
 	"github.com/antihax/optional"
 	pipeline_go_sdk "github.com/harness/harness-go-sdk/harness/nextgen"
@@ -19,7 +20,7 @@ import (
 
 func ResourcePipeline() *schema.Resource {
 	resource := &schema.Resource{
-		Description: "Resource for creating a Harness pipeline.",
+		Description: "Resource for creating a Harness pipeline. Set `org_id` and `project_id` for a project pipeline, only `org_id` for an org pipeline, or neither for an account pipeline. Account and org pipelines must use V1 YAML (`yaml_version = \"1\"`).",
 
 		ReadContext:   resourcePipelineRead,
 		UpdateContext: resourcePipelineCreateOrUpdate,
@@ -203,7 +204,10 @@ func ResourcePipeline() *schema.Resource {
 		},
 	}
 
-	helpers.SetProjectLevelResourceSchema(resource.Schema)
+	helpers.SetMultiLevelResourceSchema(resource.Schema)
+	// Moving a pipeline between scopes is a new pipeline.
+	resource.Schema["org_id"].ForceNew = true
+	resource.Schema["project_id"].ForceNew = true
 	resource.Schema["tags"].Description = resource.Schema["tags"].Description + " These should match the tag value passed in the YAML; if this parameter is null or not passed, the tags specified in YAML should also be null."
 	return resource
 }
@@ -247,8 +251,18 @@ func validatePipelineFieldsMatchYaml(_ context.Context, d *schema.ResourceDiff, 
 	return nil
 }
 
+// resourcePipelineImport accepts:
+//   - Account: <pipeline_id>
+//   - Org: <org_id>/<pipeline_id>
+//   - Project: <org_id>/<project_id>/<pipeline_id>[/<branch>]
 func resourcePipelineImport(d *schema.ResourceData, meta interface{}) ([]*schema.ResourceData, error) {
-	imported, err := helpers.ProjectResourceImporter.State(d, meta)
+	var imported []*schema.ResourceData
+	var err error
+	if parts := strings.Split(d.Id(), "/"); len(parts) >= 3 {
+		imported, err = helpers.ProjectResourceImporter.State(d, meta)
+	} else {
+		imported, err = helpers.MultiLevelResourceImporter.State(d, meta)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -272,14 +286,9 @@ func resourcePipelineRead(ctx context.Context, d *schema.ResourceData, meta inte
 	var commit_message = helpers.BuildField(d, "git_details.0.commit_message")
 	var connector_ref = helpers.BuildField(d, "git_details.0.connector_ref")
 	var object_id = helpers.BuildField(d, "git_details.0.object_id")
-	resp, httpResp, err := c.PipelinesApi.GetPipeline(ctx,
-		org_id,
-		project_id,
-		id,
-		&nextgen.PipelinesApiGetPipelineOpts{HarnessAccount: optional.NewString(c.AccountId), BranchName: branch_name},
-	)
+	resp, httpResp, err := getPipeline(ctx, c, org_id, project_id, id, pipelineGetOpts{BranchName: branch_name})
 
-	if httpResp.StatusCode == 404 {
+	if httpResp != nil && httpResp.StatusCode == 404 {
 		d.SetId("")
 		d.MarkNewResource()
 		return nil
@@ -317,10 +326,7 @@ func resourcePipelineCreateOrUpdate(ctx context.Context, d *schema.ResourceData,
 			pipeline_import_request_body := createImportFromGitRequest(d)
 			branch_name = pipeline_import_request_body.GitImportInfo.BranchName
 
-			_, httpResp, err = c.PipelinesApi.ImportPipelineFromGit(ctx, org_id, project_id, pipeline_id,
-				&nextgen.PipelinesApiImportPipelineFromGitOpts{
-					Body:           optional.NewInterface(pipeline_import_request_body),
-					HarnessAccount: optional.NewString(c.AccountId)})
+			httpResp, err = importPipelineFromGit(ctx, c, pipeline_import_request_body, org_id, project_id, pipeline_id)
 		} else {
 			pipeline, diags := buildCreatePipeline(d)
 			if diags != nil {
@@ -335,8 +341,7 @@ func resourcePipelineCreateOrUpdate(ctx context.Context, d *schema.ResourceData,
 			}
 
 			pipeline_id = pipeline.Identifier
-			_, httpResp, err = c.PipelinesApi.CreatePipeline(ctx, pipeline, org_id, project_id,
-				&nextgen.PipelinesApiCreatePipelineOpts{HarnessAccount: optional.NewString(c.AccountId)})
+			httpResp, err = createPipeline(ctx, c, pipeline, org_id, project_id)
 		}
 	} else {
 		pipeline := buildUpdatePipeline(d)
@@ -356,19 +361,25 @@ func resourcePipelineCreateOrUpdate(ctx context.Context, d *schema.ResourceData,
 			base_branch = optional.NewString(pipeline.GitDetails.BaseBranch)
 			branch_name = pipeline.GitDetails.BranchName
 			commit_message = optional.NewString(pipeline.GitDetails.CommitMessage)
-			_, httpResp, err = c.PipelinesApi.UpdatePipelineGitMetadata(ctx, org_id, project_id, pipeline_id, &nextgen.PipelinesApiUpdatePipelineGitMetadataOpts{
-				Body:           optional.NewInterface(pipeline),
-				HarnessAccount: optional.NewString(c.AccountId),
-			})
+			httpResp, err = updatePipelineGitMetadata(ctx, c, pipeline, org_id, project_id, pipeline_id)
 			if err != nil {
 				return helpers.HandleApiError(err, d, httpResp)
 			}
 		}
-		_, httpResp, err = c.PipelinesApi.UpdatePipeline(ctx, pipeline, org_id, project_id, id,
-			&nextgen.PipelinesApiUpdatePipelineOpts{HarnessAccount: optional.NewString(c.AccountId)})
+		httpResp, err = updatePipeline(ctx, c, pipeline, org_id, project_id, id)
 
-		if shouldUpdateGitDetails {
-			resourcePipelineEditGitDetials(ctx, d, meta)
+		if err == nil && shouldUpdateGitDetails {
+			if project_id != "" {
+				resourcePipelineEditGitDetials(ctx, d, meta)
+			} else {
+				// The v0 edit-git-details API needs a project. Account and org
+				// pipelines use the v1 git-metadata API instead.
+				httpResp, err = updatePipelineGitMetadata(ctx, c, nextgen.GitMetadataUpdateRequestBody{
+					ConnectorRef: d.Get("git_details.0.connector_ref").(string),
+					RepoName:     d.Get("git_details.0.repo_name").(string),
+					FilePath:     d.Get("git_details.0.file_path").(string),
+				}, org_id, project_id, pipeline_id)
+			}
 		}
 	}
 
@@ -377,8 +388,7 @@ func resourcePipelineCreateOrUpdate(ctx context.Context, d *schema.ResourceData,
 	}
 
 	// The create/update methods don't return the yaml in the response, so we need to query for it again.
-	resp, httpResp, err := c.PipelinesApi.GetPipeline(ctx, org_id, project_id, pipeline_id,
-		&nextgen.PipelinesApiGetPipelineOpts{HarnessAccount: optional.NewString(c.AccountId), BranchName: optional.NewString(branch_name)})
+	resp, httpResp, err := getPipeline(ctx, c, org_id, project_id, pipeline_id, pipelineGetOpts{BranchName: optional.NewString(branch_name)})
 	if err != nil {
 		return helpers.HandleApiError(err, d, httpResp)
 	}
@@ -458,9 +468,7 @@ func resourcePipelineDelete(ctx context.Context, d *schema.ResourceData, meta in
 	org_id := d.Get("org_id").(string)
 	project_id := d.Get("project_id").(string)
 
-	httpResp, err := c.PipelinesApi.DeletePipeline(ctx, org_id, project_id, id, &nextgen.PipelinesApiDeletePipelineOpts{
-		HarnessAccount: optional.NewString(c.AccountId),
-	})
+	httpResp, err := deletePipeline(ctx, c, org_id, project_id, id)
 	if err != nil {
 		return helpers.HandleApiError(err, d, httpResp)
 	}

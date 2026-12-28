@@ -3,12 +3,12 @@
 page_title: "harness_platform_trigger_pipeline Resource - terraform-provider-harness"
 subcategory: "Next Gen"
 description: |-
-  Resource for triggering a Harness pipeline execution with optional runtime inputs. Any change to org_id, project_id, pipeline_id, module_type, input_set_yaml, or branch re-runs the pipeline (recreate). wait_for_completion and poll_interval_seconds can be changed in place.
+  Resource for triggering a Harness pipeline execution with optional runtime inputs. Set org_id and project_id for a project pipeline, only org_id for an org pipeline, or neither for an account pipeline. Any change to org_id, project_id, pipeline_id, module_type, input_set_yaml, or branch re-runs the pipeline (recreate). wait_for_completion and poll_interval_seconds can be changed in place.
 ---
 
 # harness_platform_trigger_pipeline (Resource)
 
-Resource for triggering a Harness pipeline execution with optional runtime inputs. Any change to `org_id`, `project_id`, `pipeline_id`, `module_type`, `input_set_yaml`, or `branch` re-runs the pipeline (recreate). `wait_for_completion` and `poll_interval_seconds` can be changed in place.
+Resource for triggering a Harness pipeline execution with optional runtime inputs. Set `org_id` and `project_id` for a project pipeline, only `org_id` for an org pipeline, or neither for an account pipeline. Any change to `org_id`, `project_id`, `pipeline_id`, `module_type`, `input_set_yaml`, or `branch` re-runs the pipeline (recreate). `wait_for_completion` and `poll_interval_seconds` can be changed in place.
 
 ## Example Usage
 
@@ -89,16 +89,16 @@ output "pipeline_context" {
 
 ### Required
 
-- `org_id` (String) Unique identifier of the organization.
 - `pipeline_id` (String) Identifier of the pipeline to trigger.
-- `project_id` (String) Unique identifier of the project.
 
 ### Optional
 
 - `branch` (String) Name of the branch, for Git Experience pipelines.
 - `input_set_yaml` (String) Input Set YAML used to run the pipeline. Only needed if the pipeline has runtime inputs.
 - `module_type` (String) Module type of the pipeline, e.g. cd, ci.
+- `org_id` (String) Unique identifier of the organization. Leave out for an account pipeline.
 - `poll_interval_seconds` (Number) Interval, in seconds, between polls of the execution status when `wait_for_completion` is true.
+- `project_id` (String) Unique identifier of the project. Leave out for an account or org pipeline.
 - `timeouts` (Block, Optional) (see [below for nested schema](#nestedblock--timeouts))
 - `wait_for_completion` (Boolean) Whether to wait for the pipeline execution to reach a final status. When true, `status` and `outputs` reflect the completed execution.
 

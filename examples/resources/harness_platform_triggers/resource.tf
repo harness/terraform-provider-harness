@@ -37,3 +37,25 @@ resource "harness_platform_triggers" "example" {
       pipeline: {}\n
     EOT
 }
+
+### Trigger for an org pipeline (leave out org_id too for an account pipeline)
+resource "harness_platform_triggers" "org_example" {
+  identifier = "identifier"
+  name       = "name"
+  org_id     = "orgIdentifier"
+  target_id  = "pipelineIdentifier"
+  yaml       = <<-EOT
+    trigger:
+      name: name
+      identifier: identifier
+      enabled: true
+      orgIdentifier: orgIdentifier
+      pipelineIdentifier: pipelineIdentifier
+      source:
+        type: Scheduled
+        spec:
+          type: Cron
+          spec:
+            expression: 0 2 * * *
+  EOT
+}

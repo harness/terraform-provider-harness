@@ -33,8 +33,6 @@ output "executor_type" {
 
 ### Required
 
-- `org_id` (String) Unique identifier of the organization.
-- `project_id` (String) Unique identifier of the project.
 - `target_id` (String) Identifier of the target pipeline
 
 ### Optional
@@ -42,6 +40,8 @@ output "executor_type" {
 - `identifier` (String) Unique identifier of the resource.
 - `ignore_error` (Boolean) ignore error default false
 - `name` (String) Name of the resource.
+- `org_id` (String) Unique identifier of the organization.
+- `project_id` (String) Unique identifier of the project.
 
 ### Read-Only
 

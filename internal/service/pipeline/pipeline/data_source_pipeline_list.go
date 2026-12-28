@@ -5,7 +5,6 @@ import (
 	"net/http"
 
 	"github.com/antihax/optional"
-	"github.com/harness/harness-openapi-go-client/nextgen"
 	"github.com/harness/terraform-provider-harness/helpers"
 	"github.com/harness/terraform-provider-harness/internal"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/diag"
@@ -14,7 +13,7 @@ import (
 
 func DataSourcePipelineList() *schema.Resource {
 	resource := &schema.Resource{
-		Description: "Data source for retieving the Harness pipleine List",
+		Description: "Data source for retrieving a list of Harness pipelines. Leave out `project_id` to list org pipelines, and both `org_id` and `project_id` to list account pipelines.",
 
 		ReadContext: dataSourcePipelineListRead,
 
@@ -46,7 +45,7 @@ func DataSourcePipelineList() *schema.Resource {
 		},
 	}
 
-	helpers.SetProjectLevelDataSourceSchema(resource.Schema)
+	helpers.SetMultiLevelDatasourceSchema(resource.Schema)
 
 	return resource
 }
@@ -61,24 +60,12 @@ func dataSourcePipelineListRead(ctx context.Context, d *schema.ResourceData, met
 	project_id := d.Get("project_id").(string)
 	page := d.Get("page").(int)
 
-	var opt *nextgen.PipelinesApiListPipelinesOpts
-
-	if limit, ok := d.GetOk("limit"); ok {
-		// Include the limit parameter in the API call
-		opt = &nextgen.PipelinesApiListPipelinesOpts{
-			HarnessAccount: optional.NewString(c.AccountId),
-			Page:           optional.NewInt32(int32(page)),
-			Limit:          optional.NewInt32(int32(limit.(int))),
-		}
-	} else {
-		// Exclude the limit parameter if it's not provided
-		opt = &nextgen.PipelinesApiListPipelinesOpts{
-			HarnessAccount: optional.NewString(c.AccountId),
-			Page:           optional.NewInt32(int32(page)),
-		}
+	limit := optional.EmptyInt32()
+	if v, ok := d.GetOk("limit"); ok {
+		limit = optional.NewInt32(int32(v.(int)))
 	}
 
-	resp, httpResp, err := c.PipelinesApi.ListPipelines(ctx, org_id, project_id, opt)
+	resp, httpResp, err := listPipelines(ctx, c, org_id, project_id, optional.NewInt32(int32(page)), limit)
 
 	var output = resp
 	var pipelines []map[string]interface{}
@@ -101,8 +88,20 @@ func dataSourcePipelineListRead(ctx context.Context, d *schema.ResourceData, met
 		return nil
 	}
 
-	d.SetId(project_id)
+	d.SetId(pipelineListID(org_id, project_id))
 	d.Set("pipelines", pipelines)
 
 	return nil
+}
+
+// pipelineListID keeps the old ID (the project) for project lists.
+func pipelineListID(org, project string) string {
+	switch {
+	case project != "":
+		return project
+	case org != "":
+		return org
+	default:
+		return "account"
+	}
 }

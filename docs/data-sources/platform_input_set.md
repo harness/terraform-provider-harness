@@ -17,15 +17,15 @@ Data source for retrieving a Harness input set.
 
 ### Required
 
-- `org_id` (String) Unique identifier of the organization.
 - `pipeline_id` (String) Identifier of the pipeline
-- `project_id` (String) Unique identifier of the project.
 
 ### Optional
 
 - `git_details` (Block List, Max: 1) Contains parameters related to creating an Entity for Git Experience. (see [below for nested schema](#nestedblock--git_details))
 - `identifier` (String) Unique identifier of the resource.
 - `name` (String) Name of the resource.
+- `org_id` (String) Unique identifier of the organization.
+- `project_id` (String) Unique identifier of the project.
 
 ### Read-Only
 
