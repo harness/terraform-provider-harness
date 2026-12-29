@@ -183,7 +183,8 @@ func TestRemoteSourceValidation(t *testing.T) {
 					"repository_path":   "hosts.yml",
 				})
 			},
-			wantErr: "conflicts with remote_source.0.repository_commit",
+			// Either side of the conflict can be reported first.
+			wantErr: "Conflicting configuration arguments",
 		},
 		"Given a complete remote config - then it is accepted": {
 			config: func() map[string]interface{} { return remoteConfig(git) },
