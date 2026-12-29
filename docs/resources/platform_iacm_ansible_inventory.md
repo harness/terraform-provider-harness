@@ -97,6 +97,7 @@ resource "harness_platform_iacm_ansible_inventory" "remote" {
 - `plugin_options` (Block List, Max: 1) Plugin options used when type is plugin. (see [below for nested schema](#nestedblock--plugin_options))
 - `remote_source` (Block List, Max: 1) Git location the hosts, groups and group_vars of a remote inventory are read from. Required when type is remote. (see [below for nested schema](#nestedblock--remote_source))
 - `tags` (Set of String) Tags to associate with the resource.
+- `variable_sets` (List of String) Configuration Variable Sets attached to the inventory, in priority order: when two sets define the same key, the one earlier in the list wins. Reference account and org level sets as `account.<id>` and `org.<id>`, and project level sets by bare identifier. Attachments are only managed when this attribute is set, so sets attached outside Terraform are not reported as drift for configs that leave it out. Removing the attribute detaches every set.
 - `vars` (Block Set) Variables configured on the inventory. (see [below for nested schema](#nestedblock--vars))
 
 ### Read-Only

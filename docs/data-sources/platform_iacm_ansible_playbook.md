@@ -46,6 +46,7 @@ data "harness_platform_iacm_ansible_playbook" "example" {
 - `repository_connector` (String) Repository connector reference for the playbook.
 - `repository_path` (String) Path within the repository where the playbook resides.
 - `tags` (Set of String) Tags to associate with the resource.
+- `variable_sets` (List of String) Configuration Variable Sets attached to the playbook, in priority order. Empty when configuration variable sets are not enabled for the account.
 - `vars` (Set of Object) Variables configured on the playbook. (see [below for nested schema](#nestedatt--vars))
 
 <a id="nestedatt--env_vars"></a>

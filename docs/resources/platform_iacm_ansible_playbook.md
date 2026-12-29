@@ -25,6 +25,12 @@ resource "harness_platform_iacm_ansible_playbook" "example" {
   ansible_galaxy       = true
   tags                 = ["env:prod"]
 
+  # Earlier sets win on duplicate keys.
+  variable_sets = [
+    "account.shared_ansible_vars",
+    harness_platform_config_variable_set.example.id,
+  ]
+
   vars {
     key        = "environment"
     value      = "production"
@@ -61,6 +67,7 @@ resource "harness_platform_iacm_ansible_playbook" "example" {
 - `repository_commit` (String) Repository commit or tag for the playbook.
 - `repository_connector` (String) Repository connector reference for the playbook.
 - `tags` (Set of String) Tags to associate with the resource.
+- `variable_sets` (List of String) Configuration Variable Sets attached to the playbook, in priority order: when two sets define the same key, the one earlier in the list wins. Reference account and org level sets as `account.<id>` and `org.<id>`, and project level sets by bare identifier. Attachments are only managed when this attribute is set, so sets attached outside Terraform are not reported as drift for configs that leave it out. Removing the attribute detaches every set.
 - `vars` (Block Set) Variables configured on the playbook. (see [below for nested schema](#nestedblock--vars))
 
 ### Read-Only

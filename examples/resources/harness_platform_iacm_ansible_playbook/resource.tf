@@ -10,6 +10,12 @@ resource "harness_platform_iacm_ansible_playbook" "example" {
   ansible_galaxy       = true
   tags                 = ["env:prod"]
 
+  # Earlier sets win on duplicate keys.
+  variable_sets = [
+    "account.shared_ansible_vars",
+    harness_platform_config_variable_set.example.id,
+  ]
+
   vars {
     key        = "environment"
     value      = "production"

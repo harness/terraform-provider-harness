@@ -9,6 +9,7 @@ import (
 	"github.com/harness/harness-go-sdk/harness/nextgen"
 	"github.com/harness/terraform-provider-harness/helpers"
 	"github.com/harness/terraform-provider-harness/internal"
+	"github.com/harness/terraform-provider-harness/internal/service/platform/config_variable_set"
 	"github.com/harness/terraform-provider-harness/internal/utils"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/diag"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
@@ -31,10 +32,11 @@ func ResourceAnsibleInventory() *schema.Resource {
 		CreateContext: resourceAnsibleInventoryCreate,
 		UpdateContext: resourceAnsibleInventoryUpdate,
 		CustomizeDiff: validateRemoteSourceForType,
-		Importer:      helpers.ProjectResourceImporter,
+		Importer:      config_variable_set.ImporterWithAttachments(helpers.ProjectResourceImporter, inventoryAttachments),
 
 		Schema: inventorySchema(false),
 	}
+	resource.Schema[config_variable_set.AttachmentsKey] = config_variable_set.AttachmentsSchema(false, "inventory")
 	resource.Schema["tags"] = helpers.GetTagsSchema(helpers.SchemaFlagTypes.Optional)
 	helpers.SetProjectLevelResourceSchema(resource.Schema)
 	return resource
@@ -418,7 +420,11 @@ func resourceAnsibleInventoryRead(ctx context.Context, d *schema.ResourceData, m
 		return helpers.HandleIacmReadApiError(err, d, httpResp)
 	}
 
-	return readInventory(d, &resp)
+	diags := readInventory(d, &resp)
+	if diags.HasError() {
+		return diags
+	}
+	return append(diags, config_variable_set.ReadAttachments(ctx, d, inventoryAttachments(c, d))...)
 }
 
 func resourceAnsibleInventoryDelete(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
@@ -482,6 +488,10 @@ func resourceAnsibleInventoryCreate(ctx context.Context, d *schema.ResourceData,
 		}
 	}
 
+	if diags := config_variable_set.CreateAttachments(ctx, d, inventoryAttachments(c, d)); diags != nil {
+		return diags
+	}
+
 	return resourceAnsibleInventoryRead(ctx, d, meta)
 }
 
@@ -517,6 +527,10 @@ func resourceAnsibleInventoryUpdate(ctx context.Context, d *schema.ResourceData,
 		if diags := updateInventoryTopLevel(ctx, c, d, scope); diags != nil {
 			return diags
 		}
+	}
+
+	if diags := config_variable_set.UpdateAttachments(ctx, d, inventoryAttachments(c, d)); diags != nil {
+		return diags
 	}
 
 	return resourceAnsibleInventoryRead(ctx, d, meta)

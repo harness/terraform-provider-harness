@@ -48,6 +48,7 @@ import (
 	"github.com/harness/terraform-provider-harness/internal/service/platform/cdb/dashboards"
 	"github.com/harness/terraform-provider-harness/internal/service/platform/cdb/folders"
 	"github.com/harness/terraform-provider-harness/internal/service/platform/cluster_orchestrator"
+	"github.com/harness/terraform-provider-harness/internal/service/platform/config_variable_set"
 	dbinstance "github.com/harness/terraform-provider-harness/internal/service/platform/db_instance"
 	dbschema "github.com/harness/terraform-provider-harness/internal/service/platform/db_schema"
 	pl_delegates "github.com/harness/terraform-provider-harness/internal/service/platform/delegates"
@@ -421,6 +422,7 @@ func Provider(version string) func() *schema.Provider {
 				"harness_service_discovery_setting":                   service_discovery_setting.DataSourceSetting(),
 				"harness_platform_har_registry":                       har_registry.DataSourceRegistry(),
 				"harness_platform_infra_variable_set":                 variable_set.DataSourceVariableSet(),
+				"harness_platform_config_variable_set":                config_variable_set.DataSourceConfigVariableSet(),
 				"harness_platform_idp_catalog_entity":                 idp_resource.DataSourceCatalogEntity(),
 				"harness_platform_idp_environment_blueprint":          idp_resource.DataSourceEnvironmentBlueprint(),
 				"harness_platform_idp_environment":                    idp_resource.DataSourceEnvironment(),
@@ -663,6 +665,7 @@ func Provider(version string) func() *schema.Provider {
 				"harness_platform_har_registry":                          har_registry.ResourceRegistry(),
 				"harness_platform_har_lifecycle_rule":                    har_lifecycle.ResourceLifecycleRule(),
 				"harness_platform_infra_variable_set":                    variable_set.ResourceVariableSet(),
+				"harness_platform_config_variable_set":                   config_variable_set.ResourceConfigVariableSet(),
 				"harness_platform_gitops_filters":                        gitops_filters.ResourceGitOpsFilters(),
 				"harness_platform_idp_catalog_entity":                    idp_resource.ResourceCatalogEntity(),
 				"harness_platform_idp_environment_blueprint":             idp_resource.ResourceEnvironmentBlueprint(),

@@ -8,6 +8,7 @@ import (
 	"github.com/harness/harness-go-sdk/harness/nextgen"
 	"github.com/harness/terraform-provider-harness/helpers"
 	"github.com/harness/terraform-provider-harness/internal"
+	"github.com/harness/terraform-provider-harness/internal/service/platform/config_variable_set"
 	"github.com/harness/terraform-provider-harness/internal/utils"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/diag"
 	"github.com/hashicorp/terraform-plugin-sdk/v2/helper/schema"
@@ -21,10 +22,11 @@ func ResourceAnsiblePlaybook() *schema.Resource {
 		DeleteContext: resourceAnsiblePlaybookDelete,
 		CreateContext: resourceAnsiblePlaybookCreate,
 		UpdateContext: resourceAnsiblePlaybookUpdate,
-		Importer:      helpers.ProjectResourceImporter,
+		Importer:      config_variable_set.ImporterWithAttachments(helpers.ProjectResourceImporter, playbookAttachments),
 
 		Schema: playbookSchema(false),
 	}
+	resource.Schema[config_variable_set.AttachmentsKey] = config_variable_set.AttachmentsSchema(false, "playbook")
 	resource.Schema["tags"] = helpers.GetTagsSchema(helpers.SchemaFlagTypes.Optional)
 	helpers.SetProjectLevelResourceSchema(resource.Schema)
 	return resource
@@ -134,7 +136,11 @@ func resourceAnsiblePlaybookRead(ctx context.Context, d *schema.ResourceData, me
 		return helpers.HandleIacmReadApiError(err, d, httpResp)
 	}
 
-	return readPlaybook(d, &resp)
+	diags := readPlaybook(d, &resp)
+	if diags.HasError() {
+		return diags
+	}
+	return append(diags, config_variable_set.ReadAttachments(ctx, d, playbookAttachments(c, d))...)
 }
 
 func resourceAnsiblePlaybookDelete(ctx context.Context, d *schema.ResourceData, meta interface{}) diag.Diagnostics {
@@ -173,6 +179,11 @@ func resourceAnsiblePlaybookCreate(ctx context.Context, d *schema.ResourceData, 
 	}
 
 	d.SetId(body.Identifier)
+
+	if diags := config_variable_set.CreateAttachments(ctx, d, playbookAttachments(c, d)); diags != nil {
+		return diags
+	}
+
 	return resourceAnsiblePlaybookRead(ctx, d, meta)
 }
 
@@ -191,6 +202,10 @@ func resourceAnsiblePlaybookUpdate(ctx context.Context, d *schema.ResourceData, 
 	)
 	if err != nil {
 		return parseError(err, httpResp)
+	}
+
+	if diags := config_variable_set.UpdateAttachments(ctx, d, playbookAttachments(c, d)); diags != nil {
+		return diags
 	}
 
 	return resourceAnsiblePlaybookRead(ctx, d, meta)

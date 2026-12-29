@@ -1,0 +1,23 @@
+```release-note:new-resource
+harness_platform_config_variable_set
+```
+
+```release-note:new-data-source
+harness_platform_config_variable_set
+```
+
+```release-note:enhancement
+resource/harness_platform_iacm_ansible_inventory: Added `variable_sets`, an ordered list of Configuration Variable Sets attached to the inventory. Attachments are only managed when the attribute is set.
+```
+
+```release-note:enhancement
+resource/harness_platform_iacm_ansible_playbook: Added `variable_sets`, an ordered list of Configuration Variable Sets attached to the playbook. Attachments are only managed when the attribute is set.
+```
+
+```release-note:enhancement
+data-source/harness_platform_iacm_ansible_inventory: Added the `variable_sets` attribute.
+```
+
+```release-note:enhancement
+data-source/harness_platform_iacm_ansible_playbook: Added the `variable_sets` attribute.
+```

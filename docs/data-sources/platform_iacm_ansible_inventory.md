@@ -44,6 +44,7 @@ data "harness_platform_iacm_ansible_inventory" "example" {
 - `remote_source` (List of Object) Git location the hosts, groups and group_vars of a remote inventory are read from. Required when type is remote. (see [below for nested schema](#nestedatt--remote_source))
 - `tags` (Set of String) Tags to associate with the resource.
 - `type` (String) Type of inventory. One of: manual, dynamic, plugin, remote.
+- `variable_sets` (List of String) Configuration Variable Sets attached to the inventory, in priority order. Empty when configuration variable sets are not enabled for the account.
 - `vars` (Set of Object) Variables configured on the inventory. (see [below for nested schema](#nestedatt--vars))
 
 <a id="nestedatt--dynamic_groups"></a>
