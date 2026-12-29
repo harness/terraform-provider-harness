@@ -38,3 +38,25 @@ resource "harness_platform_iacm_ansible_inventory" "manual" {
     value_type = "string"
   }
 }
+
+# Hosts, groups and group_vars are read from the repository at run time.
+resource "harness_platform_iacm_ansible_inventory" "remote" {
+  identifier = "my_remote_inventory"
+  name       = "my-remote-inventory"
+  org_id     = harness_platform_organization.example.id
+  project_id = harness_platform_project.example.id
+  type       = "remote"
+
+  remote_source {
+    repository           = "ansible-inventories"
+    repository_branch    = "main"
+    repository_connector = "account.github"
+    repository_path      = "inventories/production/hosts.yml"
+  }
+
+  vars {
+    key        = "env"
+    value      = "production"
+    value_type = "string"
+  }
+}

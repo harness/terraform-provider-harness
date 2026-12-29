@@ -41,8 +41,9 @@ data "harness_platform_iacm_ansible_inventory" "example" {
 - `hosts` (Set of Object) Hosts with host-level variables, used when type is manual. Group membership is set in groups.hosts; a host listed only here belongs to no group. (see [below for nested schema](#nestedatt--hosts))
 - `id` (String) The ID of this resource.
 - `plugin_options` (List of Object) Plugin options used when type is plugin. (see [below for nested schema](#nestedatt--plugin_options))
+- `remote_source` (List of Object) Git location the hosts, groups and group_vars of a remote inventory are read from. Required when type is remote. (see [below for nested schema](#nestedatt--remote_source))
 - `tags` (Set of String) Tags to associate with the resource.
-- `type` (String) Type of inventory. One of: manual, dynamic, plugin.
+- `type` (String) Type of inventory. One of: manual, dynamic, plugin, remote.
 - `vars` (Set of Object) Variables configured on the inventory. (see [below for nested schema](#nestedatt--vars))
 
 <a id="nestedatt--dynamic_groups"></a>
@@ -157,6 +158,18 @@ Read-Only:
 - `repository_connector` (String)
 - `repository_path` (String)
 - `source_type` (String)
+
+
+<a id="nestedatt--remote_source"></a>
+### Nested Schema for `remote_source`
+
+Read-Only:
+
+- `repository` (String)
+- `repository_branch` (String)
+- `repository_commit` (String)
+- `repository_connector` (String)
+- `repository_path` (String)
 
 
 <a id="nestedatt--vars"></a>

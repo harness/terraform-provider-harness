@@ -2,6 +2,7 @@ package ansible_inventory_test
 
 import (
 	"fmt"
+	"os"
 	"testing"
 
 	"github.com/antihax/optional"
@@ -50,6 +51,55 @@ func TestAccResourceAnsibleInventory(t *testing.T) {
 					resource.TestCheckTypeSetElemNestedAttrs(resourceName, "hosts.*", map[string]string{
 						"address": "bastion.example.com",
 						"vars.#":  "0",
+					}),
+				),
+			},
+			{
+				ResourceName:      resourceName,
+				ImportState:       true,
+				ImportStateIdFunc: acctest.ProjectResourceImportStateIdFunc(resourceName),
+			},
+		},
+	})
+}
+
+// Remote inventories read their hosts from git, so this test needs a real
+// repository behind an account-level connector (the test creates its own
+// project, which has no Harness Code repositories), and an account with
+// IACM_ANSIBLE_REMOTE_INVENTORY enabled.
+func TestAccResourceAnsibleInventoryRemote(t *testing.T) {
+	repo := os.Getenv("ANSIBLE_REMOTE_INVENTORY_REPO")
+	path := os.Getenv("ANSIBLE_REMOTE_INVENTORY_PATH")
+	connector := os.Getenv("ANSIBLE_REMOTE_INVENTORY_CONNECTOR")
+	if repo == "" || path == "" || connector == "" {
+		t.Skip("set ANSIBLE_REMOTE_INVENTORY_REPO, ANSIBLE_REMOTE_INVENTORY_PATH and ANSIBLE_REMOTE_INVENTORY_CONNECTOR to run")
+	}
+
+	resourceName := "harness_platform_iacm_ansible_inventory.test"
+	name := t.Name()
+	id := fmt.Sprintf("%s_%s", name, utils.RandStringBytes(5))
+
+	resource.UnitTest(t, resource.TestCase{
+		PreCheck:          func() { acctest.TestAccPreCheck(t) },
+		ProviderFactories: acctest.ProviderFactories,
+		CheckDestroy:      testAccResourceAnsibleInventoryDestroy(resourceName),
+		Steps: []resource.TestStep{
+			{
+				Config: testAccResourceAnsibleInventoryRemote(id, name, repo, path, connector, "production"),
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckResourceAttr(resourceName, "type", "remote"),
+					resource.TestCheckResourceAttr(resourceName, "remote_source.0.repository", repo),
+					resource.TestCheckResourceAttr(resourceName, "remote_source.0.repository_path", path),
+					resource.TestCheckResourceAttr(resourceName, "remote_source.0.repository_connector", connector),
+					resource.TestCheckResourceAttr(resourceName, "vars.#", "1"),
+				),
+			},
+			{
+				Config: testAccResourceAnsibleInventoryRemote(id, name, repo, path, connector, "staging"),
+				Check: resource.ComposeTestCheckFunc(
+					resource.TestCheckTypeSetElemNestedAttrs(resourceName, "vars.*", map[string]string{
+						"key":   "env",
+						"value": "staging",
 					}),
 				),
 			},
@@ -182,4 +232,39 @@ func testAccResourceAnsibleInventoryManualHostVars(id, name string) string {
 			}
 		}
 	`, id, name)
+}
+
+func testAccResourceAnsibleInventoryRemote(id, name, repo, path, connector, env string) string {
+	return fmt.Sprintf(`
+		resource "harness_platform_organization" "test" {
+			identifier = "%[1]s"
+			name       = "%[2]s"
+		}
+
+		resource "harness_platform_project" "test" {
+			identifier = "%[1]s"
+			name       = "%[2]s"
+			org_id     = harness_platform_organization.test.id
+		}
+
+		resource "harness_platform_iacm_ansible_inventory" "test" {
+			identifier = "%[1]s"
+			name       = "%[2]s"
+			org_id     = harness_platform_organization.test.id
+			project_id = harness_platform_project.test.id
+			type       = "remote"
+
+			remote_source {
+				repository           = "%[3]s"
+				repository_path      = "%[4]s"
+				repository_connector = "%[5]s"
+			}
+
+			vars {
+				key        = "env"
+				value      = "%[6]s"
+				value_type = "string"
+			}
+		}
+	`, id, name, repo, path, connector, env)
 }

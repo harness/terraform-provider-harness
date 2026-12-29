@@ -1,0 +1,11 @@
+```release-note:enhancement
+resource/harness_platform_iacm_ansible_inventory: Added support for remote inventories (`type = "remote"`), whose hosts, groups and group_vars are read from a git repository. The new `remote_source` block sets the repository, branch or commit, connector and path, and changing it updates the inventory in place.
+```
+
+```release-note:bug
+resource/harness_platform_iacm_ansible_inventory: Fixed reading and importing remote inventories, which failed with "unsupported inventory type".
+```
+
+```release-note:enhancement
+data-source/harness_platform_iacm_ansible_inventory: Added the `remote_source` attribute and support for remote inventories.
+```

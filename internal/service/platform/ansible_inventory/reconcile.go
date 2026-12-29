@@ -198,6 +198,29 @@ func reconcilePluginInventory(ctx context.Context, c *nextgen.APIClient, d *sche
 	return nil
 }
 
+// reconcileRemoteInventory replaces the git source in place. The hosts and
+// groups behind it live in the repository, so there is nothing else to sync.
+func reconcileRemoteInventory(ctx context.Context, c *nextgen.APIClient, d *schema.ResourceData, s inventoryScope) diag.Diagnostics {
+	if d.HasChange("remote_source") {
+		body := nextgen.UpdateInventoryRemoteRequest{
+			RemoteSource: buildRemoteSource(d),
+		}
+		if httpResp, err := c.AnsibleApi.AnsibleUpdateInventoryRemote(
+			ctx, body, s.account, s.org, s.project, s.invID,
+		); err != nil {
+			return parseError(fmt.Errorf("update remote source: %w", err), httpResp)
+		}
+	}
+
+	if d.HasChange("vars") {
+		if diags := updateInventoryVars(ctx, c, d, s); diags != nil {
+			return diags
+		}
+	}
+
+	return nil
+}
+
 func updateInventoryVars(ctx context.Context, c *nextgen.APIClient, d *schema.ResourceData, s inventoryScope) diag.Diagnostics {
 	body := nextgen.UpdateInventoryVarsRequest{
 		Vars: toInventoryVarCreate(buildVariableList(d, "vars")),

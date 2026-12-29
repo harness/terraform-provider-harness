@@ -3,6 +3,7 @@ package ansible_inventory
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 
 	"github.com/harness/harness-go-sdk/harness/nextgen"
@@ -18,6 +19,7 @@ const (
 	inventoryTypeManual  = "manual"
 	inventoryTypeDynamic = "dynamic"
 	inventoryTypePlugin  = "plugin"
+	inventoryTypeRemote  = "remote"
 )
 
 func ResourceAnsibleInventory() *schema.Resource {
@@ -28,6 +30,7 @@ func ResourceAnsibleInventory() *schema.Resource {
 		DeleteContext: resourceAnsibleInventoryDelete,
 		CreateContext: resourceAnsibleInventoryCreate,
 		UpdateContext: resourceAnsibleInventoryUpdate,
+		CustomizeDiff: validateRemoteSourceForType,
 		Importer:      helpers.ProjectResourceImporter,
 
 		Schema: inventorySchema(false),
@@ -39,11 +42,11 @@ func ResourceAnsibleInventory() *schema.Resource {
 
 func inventorySchema(dataSource bool) map[string]*schema.Schema {
 	inventoryType := &schema.Schema{
-		Description:  "Type of inventory. One of: manual, dynamic, plugin.",
+		Description:  "Type of inventory. One of: manual, dynamic, plugin, remote.",
 		Type:         schema.TypeString,
 		Required:     true,
 		ForceNew:     true,
-		ValidateFunc: validation.StringInSlice([]string{inventoryTypeManual, inventoryTypeDynamic, inventoryTypePlugin}, false),
+		ValidateFunc: validation.StringInSlice([]string{inventoryTypeManual, inventoryTypeDynamic, inventoryTypePlugin, inventoryTypeRemote}, false),
 	}
 	if dataSource {
 		inventoryType.Required = false
@@ -278,6 +281,50 @@ func inventorySchema(dataSource bool) map[string]*schema.Schema {
 				},
 			},
 		},
+		"remote_source": {
+			Description:   "Git location the hosts, groups and group_vars of a remote inventory are read from. Required when type is remote.",
+			Type:          schema.TypeList,
+			Optional:      !dataSource,
+			Computed:      dataSource,
+			MaxItems:      maxItemsOne(dataSource),
+			ConflictsWith: conflictsWith(dataSource, "groups", "hosts", "dynamic_groups", "plugin_options"),
+			Elem: &schema.Resource{
+				Schema: map[string]*schema.Schema{
+					"repository": {
+						Description: "Git repository name.",
+						Type:        schema.TypeString,
+						Required:    !dataSource,
+						Computed:    dataSource,
+					},
+					"repository_branch": {
+						Description:   "Git branch. Conflicts with repository_commit.",
+						Type:          schema.TypeString,
+						Optional:      !dataSource,
+						Computed:      dataSource,
+						ConflictsWith: conflictsWith(dataSource, "remote_source.0.repository_commit"),
+					},
+					"repository_commit": {
+						Description:   "Git commit or tag. Conflicts with repository_branch.",
+						Type:          schema.TypeString,
+						Optional:      !dataSource,
+						Computed:      dataSource,
+						ConflictsWith: conflictsWith(dataSource, "remote_source.0.repository_branch"),
+					},
+					"repository_connector": {
+						Description: "Harness connector reference used to fetch the repository. Omit for Harness Code repositories.",
+						Type:        schema.TypeString,
+						Optional:    !dataSource,
+						Computed:    dataSource,
+					},
+					"repository_path": {
+						Description: "Path within the repository to the inventory file or directory.",
+						Type:        schema.TypeString,
+						Required:    !dataSource,
+						Computed:    dataSource,
+					},
+				},
+			},
+		},
 		"vars": {
 			Description: "Variables configured on the inventory.",
 			Type:        schema.TypeSet,
@@ -297,6 +344,32 @@ func maxItemsOne(dataSource bool) int {
 		return 0
 	}
 	return 1
+}
+
+// conflictsWith returns nil for data sources, where every field is computed and
+// the Terraform SDK rejects ConflictsWith.
+func conflictsWith(dataSource bool, keys ...string) []string {
+	if dataSource {
+		return nil
+	}
+	return keys
+}
+
+// validateRemoteSourceForType ties remote_source to type remote at plan time.
+// The server rejects either mismatch, but only after the plan has been applied.
+func validateRemoteSourceForType(_ context.Context, d *schema.ResourceDiff, _ interface{}) error {
+	if !d.NewValueKnown("type") {
+		return nil
+	}
+	_, hasRemoteSource := d.GetOk("remote_source")
+	isRemote := d.Get("type").(string) == inventoryTypeRemote
+	if isRemote && !hasRemoteSource {
+		return fmt.Errorf("remote_source is required when type is %q", inventoryTypeRemote)
+	}
+	if !isRemote && hasRemoteSource {
+		return fmt.Errorf("remote_source is only valid when type is %q", inventoryTypeRemote)
+	}
+	return nil
 }
 
 func ansibleVariableSchema(dataSource bool) *schema.Resource {
@@ -434,6 +507,10 @@ func resourceAnsibleInventoryUpdate(ctx context.Context, d *schema.ResourceData,
 		if diags := reconcilePluginInventory(ctx, c, d, scope); diags != nil {
 			return diags
 		}
+	case inventoryTypeRemote:
+		if diags := reconcileRemoteInventory(ctx, c, d, scope); diags != nil {
+			return diags
+		}
 	}
 
 	if d.HasChanges("name", "description", "tags") {
@@ -454,6 +531,7 @@ func buildCreateInventory(d *schema.ResourceData) nextgen.CreateInventoryRequest
 		Groups:        buildManualGroups(d),
 		DynamicGroups: buildDynamicGroups(d),
 		PluginOptions: buildPluginOptions(d),
+		RemoteSource:  buildRemoteSource(d),
 		Vars:          buildVariableList(d, "vars"),
 		Tags:          expandTags(d),
 	}
@@ -555,6 +633,25 @@ func buildPluginOptions(d *schema.ResourceData) *nextgen.PluginOptions {
 	}
 }
 
+func buildRemoteSource(d *schema.ResourceData) *nextgen.RemoteSource {
+	raw, ok := d.GetOk("remote_source")
+	if !ok {
+		return nil
+	}
+	list := raw.([]interface{})
+	if len(list) == 0 || list[0] == nil {
+		return nil
+	}
+	m := list[0].(map[string]interface{})
+	return &nextgen.RemoteSource{
+		Repository:          m["repository"].(string),
+		RepositoryBranch:    m["repository_branch"].(string),
+		RepositoryCommit:    m["repository_commit"].(string),
+		RepositoryConnector: m["repository_connector"].(string),
+		RepositoryPath:      m["repository_path"].(string),
+	}
+}
+
 func buildVariableList(d *schema.ResourceData, attr string) []nextgen.AnsibleVariable {
 	raw, ok := d.GetOk(attr)
 	if !ok {
@@ -622,6 +719,13 @@ func readInventory(d *schema.ResourceData, resp *nextgen.ShowInventoryResponse) 
 			return diag.Errorf("failed to decode plugin inventory data: %s", err.Error())
 		}
 		d.Set("plugin_options", flattenPluginOptions(inv.PluginOptions))
+		d.Set("vars", flattenVariableMap(inv.Vars))
+	case inventoryTypeRemote:
+		var inv nextgen.RemoteInventory
+		if err := json.Unmarshal(resp.Data, &inv); err != nil {
+			return diag.Errorf("failed to decode remote inventory data: %s", err.Error())
+		}
+		d.Set("remote_source", flattenRemoteSource(inv.RemoteSource))
 		d.Set("vars", flattenVariableMap(inv.Vars))
 	default:
 		return diag.Errorf("unsupported inventory type: %s", resp.Type_)
@@ -700,6 +804,21 @@ func flattenPluginOptions(opts *nextgen.PluginOptions) []interface{} {
 			"repository_commit":             opts.RepositoryCommit,
 			"repository_connector":          opts.RepositoryConnector,
 			"repository_path":               opts.RepositoryPath,
+		},
+	}
+}
+
+func flattenRemoteSource(src *nextgen.RemoteSource) []interface{} {
+	if src == nil {
+		return nil
+	}
+	return []interface{}{
+		map[string]interface{}{
+			"repository":           src.Repository,
+			"repository_branch":    src.RepositoryBranch,
+			"repository_commit":    src.RepositoryCommit,
+			"repository_connector": src.RepositoryConnector,
+			"repository_path":      src.RepositoryPath,
 		},
 	}
 }
