@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"sort"
+	"strings"
 	"sync"
 	"testing"
 
@@ -268,6 +269,66 @@ func TestHostVarDrift_AddedOutsideTerraform_IsRemoved(t *testing.T) {
 	require.Len(t, got, 1)
 	assert.JSONEq(t, `[]`, string(got[0].body["vars"]))
 	assert.JSONEq(t, `null`, string(got[0].body["groups"]))
+}
+
+// create-host upserts every group it names and resets that group's name to its
+// identifier, so the host phase has to run before the phases that set group
+// names. These tests run the whole manual reconcile and check that the last call
+// touching a group is the one that carries its configured name.
+
+// callIndexes returns the positions of calls whose method matches and whose path
+// contains pathPart.
+func callIndexes(calls []recordedCall, method, pathPart string) []int {
+	var out []int
+	for i, c := range calls {
+		if c.method == method && strings.Contains(c.path, pathPart) {
+			out = append(out, i)
+		}
+	}
+	return out
+}
+
+func groupConfig(name string, hosts ...interface{}) map[string]interface{} {
+	cfg := baseConfig(nil)
+	cfg["groups"] = []interface{}{
+		map[string]interface{}{"identifier": "web", "name": name, "hosts": hosts},
+	}
+	return cfg
+}
+
+func TestReconcileManualInventory_NewGroupWithCustomNameKeepsItsName(t *testing.T) {
+	state := refreshedState(t, &nextgen.ShowInventoryResponse{
+		Identifier: "inv", Org: "org", Project: "proj", Name: "inv", Type_: inventoryTypeManual,
+		Data: json.RawMessage(`{"groups": {}}`),
+	})
+	_, d := planAndCaptureUpdate(t, state, groupConfig("Web Servers", "web1"))
+
+	client, calls := recordingClient(t)
+	require.Nil(t, reconcileManualInventory(context.Background(), client, d, testScope))
+
+	got := calls()
+	hostCalls := callIndexes(got, http.MethodPost, "/hosts")
+	groupCalls := callIndexes(got, http.MethodPost, "/groups")
+	require.Len(t, hostCalls, 1)
+	require.Len(t, groupCalls, 1)
+	assert.Less(t, hostCalls[0], groupCalls[0], "the host phase must run before the group is created with its name")
+	assert.JSONEq(t, `"Web Servers"`, string(got[groupCalls[0]].body["name"]))
+}
+
+func TestReconcileManualInventory_RenamedGroupWithHostChangeKeepsItsName(t *testing.T) {
+	state := refreshedState(t, manualInventoryResponse(`null`)) // group web holds web1
+	_, d := planAndCaptureUpdate(t, state, groupConfig("Web Servers", "web1", "web2"))
+
+	client, calls := recordingClient(t)
+	require.Nil(t, reconcileManualInventory(context.Background(), client, d, testScope))
+
+	got := calls()
+	hostCalls := callIndexes(got, http.MethodPost, "/hosts")
+	groupCalls := callIndexes(got, http.MethodPut, "/groups/web")
+	require.Len(t, hostCalls, 1, "web2 joins the group")
+	require.Len(t, groupCalls, 1)
+	assert.Less(t, hostCalls[0], groupCalls[0], "the group rename must land after create-host resets the name")
+	assert.JSONEq(t, `"Web Servers"`, string(got[groupCalls[0]].body["name"]))
 }
 
 func TestReconcileHosts_UnchangedHostsMakeNoCalls(t *testing.T) {

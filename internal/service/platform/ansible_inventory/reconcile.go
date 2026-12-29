@@ -23,7 +23,7 @@ func reconcileManualInventory(ctx context.Context, c *nextgen.APIClient, d *sche
 	oldMap := manualGroupsByID(oldG)
 	newMap := manualGroupsByID(newG)
 
-	// Phase A: delete removed groups. The server keeps their hosts; Phase D
+	// Phase A: delete removed groups. The server keeps their hosts; Phase B
 	// regroups or deletes them.
 	for gid := range oldMap {
 		if _, ok := newMap[gid]; !ok {
@@ -35,7 +35,30 @@ func reconcileManualInventory(ctx context.Context, c *nextgen.APIClient, d *sche
 		}
 	}
 
-	// Phase B: create new groups (no hosts yet — hosts added in Phase D).
+	// Phase B: hosts - group membership and host-level vars, per host.
+	//
+	// This must run before groups are created or updated. create-host upserts
+	// every group it names and resets that group's name to its identifier, so
+	// running it afterwards would undo the names Phases C and D set. A group that
+	// does not exist yet is created here with its identifier as the name, and
+	// Phase C then sets the real name.
+	if d.HasChanges("groups", "hosts") {
+		oldH, newH := changedGroupSets(d, "hosts")
+		oldHosts, err := hostSpecs(oldG, oldH)
+		if err != nil {
+			return diag.FromErr(err)
+		}
+		newHosts, err := hostSpecs(newG, newH)
+		if err != nil {
+			return diag.FromErr(err)
+		}
+		if diags := reconcileHosts(ctx, c, s, oldHosts, newHosts); diags != nil {
+			return diags
+		}
+	}
+
+	// Phase C: create new groups. Hosts are already in place from Phase B, and
+	// the group endpoint leaves a group's membership alone when no hosts are sent.
 	for gid, ng := range newMap {
 		if _, existed := oldMap[gid]; existed {
 			continue
@@ -52,7 +75,7 @@ func reconcileManualInventory(ctx context.Context, c *nextgen.APIClient, d *sche
 		}
 	}
 
-	// Phase C: update groups whose name/vars changed. Hosts are left to Phase D:
+	// Phase D: update groups whose name/vars changed. Hosts are left to Phase B:
 	// the group endpoint ignores an empty host list, so it cannot empty a group.
 	for gid, ng := range newMap {
 		og, existed := oldMap[gid]
@@ -70,22 +93,6 @@ func reconcileManualInventory(ctx context.Context, c *nextgen.APIClient, d *sche
 			ctx, body, s.account, s.org, s.project, s.invID, gid,
 		); err != nil {
 			return parseError(fmt.Errorf("update group %s: %w", gid, err), httpResp)
-		}
-	}
-
-	// Phase D: hosts - group membership and host-level vars, per host.
-	if d.HasChanges("groups", "hosts") {
-		oldH, newH := changedGroupSets(d, "hosts")
-		oldHosts, err := hostSpecs(oldG, oldH)
-		if err != nil {
-			return diag.FromErr(err)
-		}
-		newHosts, err := hostSpecs(newG, newH)
-		if err != nil {
-			return diag.FromErr(err)
-		}
-		if diags := reconcileHosts(ctx, c, s, oldHosts, newHosts); diags != nil {
-			return diags
 		}
 	}
 
